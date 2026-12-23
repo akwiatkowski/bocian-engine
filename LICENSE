@@ -1,0 +1,57 @@
+Bocian Engine — licensing
+
+Copyright (C) 2026 Bocian Engine contributors
+
+The following licenses apply to different parts of this repository. They are
+not alternative licenses for the same material.
+
+Software — LGPL-3.0-only
+
+Bocian Engine is free software: you can redistribute it and/or modify it
+under the terms of the GNU Lesser General Public License as published by
+the Free Software Foundation, version 3 only.
+
+Bocian Engine is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public License for more
+details.
+
+This applies to the project's original software, including procedural model
+and world generators, shaders, the viewer, tests and build scripts. The LGPL
+incorporates the terms of the GNU GPL version 3. Both texts are included:
+
+  LICENSES/LGPL-3.0-only.txt
+  LICENSES/GPL-3.0-only.txt
+
+Original artwork — CC BY-SA 4.0
+
+Unless otherwise marked, the project's original standalone artwork, including
+public/stork.svg, is licensed under the Creative Commons Attribution-ShareAlike
+4.0 International License. Credit the Bocian Engine contributors, link to the
+license, and indicate changes. Commercial use and adaptation are permitted.
+When sharing adaptations, apply the same license or a compatible license as
+specified in the legal code.
+
+  LICENSES/CC-BY-SA-4.0.txt
+  https://creativecommons.org/licenses/by-sa/4.0/
+
+Generated output
+
+Running Bocian Engine does not by itself impose either of the above licenses
+on generated worlds, renders or other output. Rights and obligations for any
+incorporated material, including artwork and geographic data, still apply.
+
+Geographic data and third-party material
+
+The demo survey public/mialy.json.gz is not licensed under the software or
+artwork terms above. It includes data from the following sources:
+
+  - © OpenStreetMap contributors. OpenStreetMap data is available under
+    the Open Data Commons Open Database License (ODbL) 1.0.
+    https://www.openstreetmap.org/copyright
+    https://opendatacommons.org/licenses/odbl/1-0/
+  - SRTM elevation data and GUGiK cadastral data are subject to their own
+    source terms. This notice does not grant additional rights to those data.
+
+Third-party dependencies and other external materials retain their respective
+licenses. Check the applicable source terms before redistributing them.
