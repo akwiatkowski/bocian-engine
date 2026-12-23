@@ -26,11 +26,11 @@ self.onmessage = ({data}:MessageEvent<ComputeRequest | {history:number;site:Hist
     batch()
     return
   }
-  const previous=engine?.state
+  const previous=data.init ? undefined : engine.state
+  const previousHours=engine?.hours
   if (data.init) engine=createSimulation(data.init.source,data.init.clock)
   applyActions(engine,data.actions)
-  // Structured clone snapshots the mutable rasters once. Transferring their
-  // buffers would detach the worker's persistent drainage and storm state.
-  self.postMessage(publish(engine,previous))
+  // Clone only changed layers. Their backing buffers still belong to the solver.
+  self.postMessage(publish(engine,previous,data.actions,previousHours))
 }
 let current=0

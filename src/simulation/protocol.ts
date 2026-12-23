@@ -47,24 +47,39 @@ export function applyActions(engine:Simulation,actions:Action[]) {
   }
 }
 
-// These are the only layers updated between hourly publications.
-export const airLayers=['rain','cloud','wind','windX','windZ'] as const
+// Only the first publication contains the survey and drainage graph. Sunshine
+// and shade are dynamic: leaf density can change even within the same day.
+type Terrain='cols'|'rows'|'spacing'|'retention'|'exposure'|'shelter'|'bed'|'beaverDams'
+type DynamicGrid=Omit<Environment,Terrain>
 export type Publication = {
   hours:number
   state:Omit<WorldState,'detail'|'plants'|'environment'>
-  grid:Environment
+  grid:Environment|Partial<DynamicGrid>
   timeline:readonly Episode[]
   generation:number
   fog:number|null
   costs:Simulation['costs']
-} | {hours:number; air:Pick<Environment,typeof airLayers[number]>}
+} | {hours:number; air?:Pick<Environment,'rain'|'cloud'|'wind'|'windX'|'windZ'>}
 
-export function publish(engine:Simulation,previous?:WorldState):Publication {
+export function publish(engine:Simulation,previous?:WorldState,actions?:Action[],previousHours?:number):Publication {
   const {hours}=engine
   if (engine.state===previous) {
+    if (previousHours!==undefined && Math.floor(previousHours*60)===Math.floor(hours*60)) return {hours}
     const {rain,cloud,wind,windX,windZ}=previous.environment
     return {hours,air:{rain,cloud,wind,windX,windZ}}
   }
   const {detail,plants,environment,...state}=engine.state
-  return {hours,state,grid:environment,timeline:engine.timeline,generation:engine.historyRevision,fog:engine.fog,costs:engine.costs}
+  const grid=previous ? changedLayers(engine.state,previous,actions) : environment
+  return {hours,state,grid,timeline:engine.timeline,generation:engine.historyRevision,fog:engine.fog,costs:engine.costs}
+}
+
+function changedLayers(state:WorldState,previous:WorldState,actions?:Action[]):Partial<DynamicGrid> {
+  const {environment}=state
+  if (actions?.every(action=>action.kind==='fog' || action.kind==='rewild')) {
+    return state.rewildSince===previous.rewildSince ? {} : {succession:environment.succession}
+  }
+  const {cols,rows,spacing,retention,exposure,shelter,bed,beaverDams,succession,...grid}=environment
+  // With no abandonment the layer stays zero. Send it once when returning to cultivation.
+  if (state.rewildSince===null && previous.rewildSince===null) return grid
+  return {...grid,succession}
 }

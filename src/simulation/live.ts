@@ -1,5 +1,5 @@
 import { LAST_HOUR } from './calendar'
-import type { Geography, Scenario, WorldState } from './contracts'
+import type { Environment, Geography, Scenario, WorldState } from './contracts'
 import { SiteDetail } from './detail'
 import type { Episode, Simulation } from './engine'
 import type { HistorySample, HistorySite } from './history'
@@ -23,7 +23,8 @@ export class LiveClock {
   private fogOverride:number|null=null
   private historyId=0
   private receiveHistory?: (samples:HistorySample[])=>void
-  private lastFull?:Extract<Publication,{grid:unknown}>
+  private lastState?:Extract<Publication,{grid:unknown}>
+  private layers?:Environment|Partial<Environment>
   private failure?:Error
   private settled?:PromiseWithResolvers<void>
   costs!:Simulation['costs']
@@ -36,28 +37,34 @@ export class LiveClock {
         if (data.history===this.historyId) this.receiveHistory?.(data.points)
         return
       }
-      if ('grid' in data) this.lastFull=data
+      // An edit can supersede an hour with a minute or just a fog change.
+      // Accumulate the deltas without touching the displayed frame until settled.
+      if ('grid' in data) this.lastState=data
+      const layers='grid' in data ? data.grid : data.air
+      if (this.layers) Object.assign(this.layers,layers)
+      else this.layers=layers
       if (this.actions.length) {
         this.send()
         return
       }
       this.pending=false
-      if (this.lastFull) {
-        const {grid,state,timeline,generation,fog,costs}=this.lastFull
-        this.lastFull=undefined
+      if (this.lastState) {
+        const {state,timeline,generation,fog,costs}=this.lastState
+        this.lastState=undefined
         this.events=timeline
         this.generation=generation
         this.fogOverride=fog
         this.costs=costs
+        const grid={...this.snapshot?.environment,...this.layers}
         if (!this.detail) this.detail=new SiteDetail(source,grid)
         else this.detail.replace(grid)
         // Lab forks count up from 1. Render caches reserve -1 for unseen.
         this.snapshot={...state,revision:-state.revision-1,environment:grid,detail:this.detail,plants}
-      }
-      if ('air' in data) {
-        Object.assign(this.snapshot.environment,data.air)
+      } else if (this.layers) {
+        Object.assign(this.snapshot.environment,this.layers)
         this.detail.refresh()
       }
+      this.layers=undefined
       this.cursor=data.hours
       this.ready.resolve()
       this.settled?.resolve()
