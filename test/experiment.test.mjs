@@ -1,6 +1,7 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { gzipSync } from 'node:zlib'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'vite'
 
 const vite = await createServer({server:{middlewareMode:true,hmr:false,watch:null}})
@@ -71,6 +72,18 @@ test('a running compressed survey freezes one instant and replays its weather, s
   assert.equal(replay.state.rewildSince,120)
   assert.deepEqual(replay.state.memory,memory)
   assert.deepEqual(replay.state.environment.soil,soil)
+})
+
+test('out-of-tile cadastral outliers round-trip in the original survey but cannot affect active plots',async()=>{
+  const demo = new Blob([readFileSync('public/mialy.json.gz')])
+  const exported = await experimentFile(demo,state)
+  const {scene} = await readExperiment(exported)
+  const survey = JSON.parse(await scene.text())
+  assert.equal(survey.name,'Miały')
+  const original=JSON.parse(await new Response(demo.stream().pipeThrough(new DecompressionStream('gzip'))).text())
+  assert.deepEqual(survey.plots,original.plots)
+  const crossing = {...world,plots:[{id:'bad',footprint:[[0,0],[1,1],[1e10,8]]}]}
+  await assert.rejects(experimentFile(new Blob([JSON.stringify(crossing)]),state),/plots/)
 })
 
 test('bad versions, invalid clocks, unordered events and unsafe camera data are not silently normalized',async()=>{

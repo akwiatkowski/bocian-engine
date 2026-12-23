@@ -18,7 +18,7 @@ import { buildTerrain, type Deck, type Land, Zone } from './terrain'
 import { buildBanks } from './banks'
 import { buildYards } from './yards'
 import { trails } from './trails'
-import type { Point, World } from './world'
+import { outsideSurvey, type Point, type World } from './world'
 
 // Viewpoints are derived from the scene. The demo has no list of town-specific coordinates.
 interface View {
@@ -131,6 +131,10 @@ function viewpoints(world: World, land: Land) {
 }
 
 export function generate(world: World, style: Style) {
+  const half = world.sizeMeters/2
+  if (world.plots?.some(p=>outsideSurvey(p.footprint,half))) {
+    world={...world,plots:world.plots.filter(p=>!outsideSurvey(p.footprint,half))}
+  }
   const b = new Batch(style)
   const land = buildTerrain(world,b)
   b.level = 0

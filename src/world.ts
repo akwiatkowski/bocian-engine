@@ -44,6 +44,13 @@ export interface World extends SurveyLayers {
 }
 export type Height = (x: number, z: number) => number
 
+// A survey may include parcels in a different coordinate frame. Do not feed
+// disjoint rings to the strip index, but preserve their bytes in saved scenes.
+export function outsideSurvey(ring:Ring,half:number) {
+  return ring.every(([x])=>x>half) || ring.every(([x])=>x< -half)
+    || ring.every(([,z])=>z>half) || ring.every(([,z])=>z< -half)
+}
+
 // A separate sequence for each property/tree keeps detail stable across chunk changes.
 export function random(seed: number) {
   // Numerical Recipes, §7.1: 32-bit linear congruential generator.

@@ -4,7 +4,7 @@ import { styles, type Style } from './options'
 import { LAST_HOUR } from './simulation/calendar'
 import type { Episode } from './simulation/engine'
 import { DAY, SCENARIO_HOURS, siteLocation } from './simulation/models'
-import type { Point, Ring, World } from './world'
+import { outsideSurvey, type Point, type Ring, type World } from './world'
 
 export interface Bookmark { name:string; pose:Pose }
 export interface ExperimentState {
@@ -101,7 +101,12 @@ function checkScene(w:World) {
   for (const layer of [w.lamps,w.trees]) check(Array.isArray(layer) && layer.every(point),'map point')
   check(Array.isArray(w.buildings) && w.buildings.every(b=>b && polygon(b.footprint) && typeof b.kind==='string'
     && (b.height==null || between(b.height,0,1000)) && (b.levels==null || between(b.levels,0,300))),'buildings')
-  check(Array.isArray(w.plots) && w.plots.every(p=>p && polygon(p.footprint)),'plots')
+  check(Array.isArray(w.plots) && w.plots.every(p=>{
+    const ring=p?.footprint
+    if (polygon(ring)) return true
+    return Array.isArray(ring) && ring.length>=3 &&
+      ring.every(q=>Array.isArray(q) && q.length===2 && q.every(Number.isFinite)) && outsideSurvey(ring,w.sizeMeters/2)
+  }),'plots')
   check(Array.isArray(w.stations) && w.stations.every(s=>s && point([s.x,s.z])),'stations')
   for (const layer of [w.rails,w.platforms,w.barriers]) check(Array.isArray(layer) && layer.every(p=>p && path(p.path)),'linear features')
   for (const layer of [w.roads,w.waterways]) {
