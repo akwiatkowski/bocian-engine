@@ -34,17 +34,17 @@ export function environmentGrid(source:Geography):Environment {
     exposure[k] = clamp(0.55+(north-south)/NEIGHBOUR-shelter[k]*0.55)
   }
   return {cols,rows,spacing:SPACING,retention,exposure,shelter,temperature:layer(),soil:layer(),
-    groundwater:layer(),drought:layer(),snow:layer(),ice:layer(),flood:layer(),wind:layer()}
+    groundwater:layer(),drought:layer(),snow:layer(),ice:layer(),flood:layer(),wind:layer(),
+    windX:layer(),windZ:layer(),rain:layer(),cloud:layer(),wetness:layer(),runoff:layer(),
+    flow:layer(),waterLevel:layer(),bed:layer(),ponding:layer(),succession:layer()}
 }
 
 // Downscale the accumulated catchment state only at publication time. All
 // coefficients are relative microclimate contrasts, not another time step.
 export const localConditions:Models['local'] = (grid,w,m) => {
-  const wind = Math.hypot(w.windX,w.windZ)
   for (let k=0; k<grid.soil.length; k++) {
     const wet = grid.retention[k], sun = grid.exposure[k], shade = grid.shelter[k]
     grid.temperature[k] = w.temperature + (sun-0.5)*w.solar/200 - wet*0.7
-    grid.wind[k] = wind*(1-0.75*shade)
     grid.soil[k] = Math.min(0.46,Math.max(0,m.soil+(wet-0.33)*0.19+(0.5-sun)*0.05))
     grid.groundwater[k] = clamp(m.groundwater+(wet-0.33)*0.5)
     grid.drought[k] = clamp(m.drought*(1.12+sun*0.35-wet*0.96-shade*0.35))

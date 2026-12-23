@@ -2,7 +2,8 @@ import { Grid, Zone, clamp } from './land/grid'
 import type { Deck } from './terrain'
 import type { Ground } from './batch'
 
-export const FLOOD_BAND = 10 // m beyond surveyed shore, outer margin buried at least 0.75 m
+export const FLOOD_BAND = 10 // m of bank with a surveyed water profile
+export const POND_DEPTH = 0.035 // m; thinner films wet the ground without blocking feet
 
 // Model B visual thresholds (metres), not real-world ice safety guidance.
 // Shallow bays close first. Current keeps the river core open except after

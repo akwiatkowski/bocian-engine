@@ -2,15 +2,31 @@ import * as T from 'three/webgpu'
 import type { District } from './generate'
 import { clamp, Grid, Zone } from './land/grid'
 import type { WorldState } from './simulation/contracts'
-import { DAY } from './simulation/models'
+import { astronomy } from './simulation/astronomy'
 import { random } from './world'
 import { models, type Kind, type Pose } from './wildlife/models'
+import { habitatQuality, passage, type Passage } from './wildlife/ecology'
 
 const TAU = Math.PI*2
+// Centre, then eight compass bearings at 2, 4, 8, 16 and 32 m.
+const patches=Array.from({length:41},(_,i)=>{
+  const radius=i ? 2**Math.ceil(i/8) : 0
+  return {x:radius*Math.sin(i*Math.PI/4),z:radius*Math.cos(i*Math.PI/4),radius}
+})
 const BLOCKED = Zone.Rail | Zone.Building | Zone.Road
 const alarmRange = { roe:8, boar:7, fox:6, crane:10, stork:9, duck:5 }
 const runningSpeed = { roe:9, boar:6.5, fox:7.5, crane:10, stork:10, duck:12 }
+export interface Voice {
+  kind:Kind
+  position:T.Vector3
+  spread:number
+  feed:number
+}
 interface Animal extends Pose {
+  position:T.Vector3
+  originX:number; originZ:number; bearing:number
+  targetX:number; targetZ:number; active:boolean
+  leader?:Animal; rank:number; migrantOnly:boolean; season:Passage
   homeX:number; homeZ:number; direction:number; turn:number
   panic:number; rest:number; flight:number; launch:number; landing:number
 }
@@ -88,16 +104,23 @@ function populate(district:District,land:Habitat) {
   const rng=random(seed), animals:Animal[]=[]
   function group(kind:Kind,x:number,z:number,heading:number) {
     const count=kind==='duck' ? 3 : kind==='roe' || kind==='boar' || kind==='crane' ? 2 : 1
-    for (let i=0;i<count;i++) {
+    const migrant=kind==='stork' || kind==='crane'
+    let leader:Animal|undefined
+    for (let i=0;i<(migrant ? 5 : count);i++) {
       const angle=heading+i*2.4
       const gap=kind==='duck' ? 1.65 : 3.2
       const u=x+(i ? gap*Math.sin(angle) : 0), v=z+(i ? gap*Math.cos(angle) : 0)
-      if (!land.clear(kind,u,v,true)) continue
+      const migrantOnly=i>=count || !land.clear(kind,u,v,true)
+      if (migrantOnly && !migrant) continue
       const phase=rng()*TAU
-      animals.push({kind,x:u,z:v,homeX:u,homeZ:v,heading,direction:heading,phase,
-        male:i===0, scale:(i ? 0.86 : 1.04)+rng()*0.1, turn:rng()<0.5 ? -1 : 1,
+      const animal:Animal={kind,x:u,z:v,homeX:u,homeZ:v,heading,direction:heading,phase,
+        position:new T.Vector3(),originX:u,originZ:v,bearing:heading,targetX:u,targetZ:v,
+        leader,rank:i,migrantOnly,season:'away',active:false,
+        male:i===0, scale:(i ? 0.86 : 1.04)+rng()*0.1, turn:leader?.turn ?? (rng()<0.5 ? -1 : 1),
         stride:phase,speed:0,feed:0,watch:0,panic:0,flight:0,launch:0,landing:0,spread:0,
-        rest:8+rng()*92})
+        rest:8+phase*14}
+      leader ??= animal
+      animals.push(animal)
     }
   }
 
@@ -165,12 +188,69 @@ function difference(angle:number) {
 export function wildlife(scene:T.Scene,district:District) {
   const land=habitat(district), draw=models(scene)
   const last=new T.Vector3()
-  const animals=populate(district,land)
-  let time=0, wasWalking=false
+  const animals=populate(district,land), quality=habitatQuality(district)
+  const voices:Voice[]=[], nearby:Animal[]=[], ducks:Animal[]=[], foxes:Animal[]=[]
+  let time=0, wasWalking=false, revision=-1, hours=-Infinity, twilight=0
+
+  // Score a bounded set of patches from the surveyed territory, never from
+  // yesterday's winner. Only a flooded/frozen site or a seek forces a snap.
+  function settle(a:Animal,state:WorldState,reset:boolean) {
+    const leader=a.leader ?? a
+    const season=passage(a.kind,state.day,leader.phase)
+    const returning=!a.active || a.season!==season
+    a.season=season
+    a.active=season!=='away'
+    if (season!=='settled') return
+    if (a.migrantOnly) { a.active=false; return }
+    const follow=a.leader?.active
+    const x=a.originX+(follow ? leader.targetX-leader.originX : 0)
+    const z=a.originZ+(follow ? leader.targetZ-leader.originZ : 0)
+    let best=-Infinity
+    for (const patch of patches) {
+      const u=x+patch.x, v=z+patch.z
+      if (!land.clear(a.kind,u,v)) continue
+      const score=quality.at(state,a.kind,u,v,twilight).score-patch.radius*0.009
+      if (score>best) { best=score; a.targetX=u; a.targetZ=v }
+      if (follow || (a.kind==='duck' && !patch.radius)) break
+    }
+    a.active=best>-Infinity
+    if (!a.active) return
+    if (!reset && !returning && land.clear(a.kind,a.flight ? a.homeX : a.x,a.flight ? a.homeZ : a.z)) return
+    a.x=a.homeX=a.targetX; a.z=a.homeZ=a.targetZ
+    a.heading=a.direction=a.bearing
+    a.stride=a.phase; a.rest=8+a.phase*14
+    a.flight=a.spread=a.panic=a.feed=a.speed=a.watch=0
+  }
+
+  // Passing birds travel in a V, independent of observer movement. Like the
+  // resident gait, the crossing runs in real seconds on a paused calendar.
+  function migrate(a:Animal) {
+    const lead=a.leader ?? a
+    const sign=a.season==='north' ? -1 : 1
+    const row=Math.ceil(a.rank/2)
+    a.x=lead.originX+row*(a.rank%2 ? -4 : 4)
+    const end=land.edge+12
+    const start=lead.originZ*sign+lead.phase*58-180
+    a.z=sign*(T.MathUtils.euclideanModulo(start+time*11+end,2*end)-end-row*3.5)
+    a.heading=sign===1 ? 0 : Math.PI
+    a.spread=1; a.feed=a.watch=0
+  }
+
+  function closest(a:Animal,others:Animal[],range:number) {
+    let best=range*range, found:Animal|undefined
+    for (const other of others) {
+      if (other.flight) continue
+      const distance=(other.x-a.x)**2+(other.z-a.z)**2
+      if (distance<best && land.sightline(a.x,a.z,other.x,other.z)) {
+        best=distance; found=other
+      }
+    }
+    return found
+  }
 
   // Check the whole stride, including fast bounds on a slow frame. Turn along
   // blocked edges rather than letting an animal tunnel or reverse in place.
-  function passage(a:Animal,angle:number,distance:number) {
+  function clearStride(a:Animal,angle:number,distance:number) {
     const dx=Math.sin(angle), dz=Math.cos(angle), steps=Math.ceil(distance/0.4)
     for (let i=1;i<=steps;i++) {
       const d=distance*i/steps
@@ -183,13 +263,13 @@ export function wildlife(scene:T.Scene,district:District) {
     const distance=a.speed*dt, probe=Math.max(distance,0.65+a.speed*0.18)
     if (a.speed<0.02) return
     let angle=desired
-    for (let i=1;i<=12 && !passage(a,angle,probe);i++) {
+    for (let i=1;i<=12 && !clearStride(a,angle,probe);i++) {
       angle=desired+Math.ceil(i/2)*(i%2 ? a.turn : -a.turn)*Math.PI/6
     }
     const turn=(a.panic ? 8 : 2.1)*dt
     const delta=difference(angle-a.heading)
     a.heading+=T.MathUtils.clamp(delta,-turn,turn)
-    if (Math.abs(delta)>1.2 || !passage(a,a.heading,distance)) return
+    if (Math.abs(delta)>1.2 || !clearStride(a,a.heading,distance)) return
     a.x+=Math.sin(a.heading)*distance
     a.z+=Math.cos(a.heading)*distance
     a.stride+=distance*(a.kind==='fox' ? 8 : 5)/Math.max(1,a.speed*0.34)
@@ -236,55 +316,89 @@ export function wildlife(scene:T.Scene,district:District) {
 
   return (dt:number,state:WorldState,eye:T.Vector3,walking:boolean,sprinting:boolean) => {
     dt=Math.min(0.15,dt)
+    if (revision!==state.revision) {
+      // Roughly one twilight unit per hour near the Polish equinox.
+      twilight=-6*astronomy(state.hours,state.location).sun.y
+      const reset=state.hours!==hours+1
+      if (reset) { time=0; wasWalking=false }
+      quality.update(state)
+      for (const animal of animals) settle(animal,state,reset)
+      revision=state.revision; hours=state.hours
+    }
     time+=dt
     const distance=last.distanceTo(eye)
     const pace=walking && wasWalking && distance<2 && dt>0 ? Math.min(1,distance/(dt*2.2)) : 0
     last.copy(eye); wasWalking=walking
-    const twilight=Math.abs(state.hours%DAY-DAY/2)-state.daylight/2
-    const lowSun=clamp(1-Math.abs(twilight)/3)
     const range=walking ? 125 : 240
-    draw.begin()
+    voices.length=nearby.length=ducks.length=foxes.length=0
     for (const a of animals) {
-      const dx=a.x-eye.x, dz=a.z-eye.z, d2=dx*dx+dz*dz
-      if (d2>(a.flight ? (range+64)**2 : range*range)) continue
+      if (!a.active) continue
+      if (a.season!=='settled') {
+        migrate(a)
+        if (Math.max(Math.abs(a.x),Math.abs(a.z))>land.edge) continue
+      }
+      if ((a.x-eye.x)**2+(a.z-eye.z)**2>(a.flight ? (range+64)**2 : range*range)) continue
+      nearby.push(a)
+      if (a.kind==='duck') ducks.push(a)
+      if (a.kind==='fox') foxes.push(a)
+    }
+    draw.begin()
+    for (const a of nearby) {
       const {kind}=a
       const bird=kind==='stork' || kind==='crane' || kind==='duck'
-      const radius=alarmRange[kind]+(sprinting ? 10 : 2.5*pace)
-      const near=walking ? Math.sqrt(d2) : Infinity
-      const t=time+a.phase, away=Math.atan2(dx,dz)
-      if (!a.flight && !land.clear(kind,a.x,a.z)) continue
-      if (!a.flight && bird) {
-        if (twilight<0 && kind!=='duck') a.rest-=dt
-        if (near<radius || a.rest<=0) {
-          a.homeX=a.x; a.homeZ=a.z
-          a.launch=launchHeading(a,near<radius ? away : a.heading)
-          a.flight=0.001; a.landing=TAU; a.feed=0; a.watch=0; a.speed=0
+      const t=time+a.phase
+      let lift=0
+      if (a.season!=='settled') {
+        lift=34+Math.sin(time*0.42+a.phase)*0.35
+      } else {
+        const dx=a.x-eye.x, dz=a.z-eye.z
+        const radius=alarmRange[kind]+(sprinting ? 10 : 2.5*pace)
+        const near=walking ? Math.hypot(dx,dz) : Infinity
+        const away=Math.atan2(dx,dz)
+        const {feed,storm}=quality.at(state,kind,a.flight ? a.homeX : a.x,a.flight ? a.homeZ : a.z,twilight)
+        const fox=kind==='duck' && !a.flight ? closest(a,foxes,14) : undefined
+        if (!a.flight && bird) {
+          if (twilight<0 && kind!=='duck' && storm<0.55) a.rest-=dt
+          const leader=a.leader
+          if (near<radius || fox || a.rest<=0 || leader?.flight) {
+            a.homeX=a.x; a.homeZ=a.z
+            const heading=fox ? Math.atan2(a.x-fox.x,a.z-fox.z) : near<radius ? away : a.heading
+            a.launch=leader?.flight ? leader.launch : launchHeading(a,heading)
+            a.flight=0.001; a.landing=TAU; a.feed=0; a.watch=0; a.speed=0
+          }
+        }
+        if (a.flight) {
+          const close=walking && (eye.x-a.homeX)**2+(eye.z-a.homeZ)**2<(radius+4)**2
+          let guarded=false
+          if (kind==='duck') for (const f of foxes) {
+            if ((f.x-a.homeX)**2+(f.z-a.homeZ)**2<14**2) { guarded=true; break }
+          }
+          lift=fly(a,dt,close || guarded || !land.clear(kind,a.homeX,a.homeZ))
+        } else {
+          if (near<radius) a.panic=2.7+a.phase*0.17
+          a.panic=Math.max(0,a.panic-dt)
+          const alert=near<radius+(kind==='duck' ? 2 : 6) && !a.panic
+          const prey=kind==='fox' && !alert && !a.panic ? closest(a,ducks,36) : undefined
+          const watch=alert ? difference(away+Math.PI-a.heading) : 0
+          a.watch+=(T.MathUtils.clamp(watch,-1.05,1.05)-a.watch)*Math.min(1,dt*6)
+          const feeding=alert || a.panic || prey ? 0 : clamp((Math.sin(t*0.72+a.phase)+2*feed-1)*3)
+          a.feed+=(feeding-a.feed)*Math.min(1,dt*(alert || a.panic ? 7 : 3))
+          const roam=Math.sin(t*0.51)+Math.sin(t*0.87+a.phase)>0.1+storm
+          let speed=kind==='duck' ? 0.48 : roam ? (kind==='fox' ? 1.05 : 0.56) : 0
+          const hx=a.targetX-a.x, hz=a.targetZ-a.z
+          const returning=hx*hx+hz*hz>(kind==='duck' ? 12 : 49)
+          if (returning) { a.direction=Math.atan2(hx,hz); speed=kind==='duck' ? 0.65 : 1 }
+          let desired=a.direction+Math.sin(t*0.49)*(returning ? 0.25 : 0.82)
+          if (prey) { desired=Math.atan2(prey.x-a.x,prey.z-a.z); speed=2.2 }
+          if (alert) speed=0
+          if (a.panic) { desired=away+a.turn*0.24; speed=runningSpeed[kind] }
+          move(a,dt,desired,speed*(1-0.78*a.feed))
         }
       }
-      let lift=0
-      if (a.flight) {
-        const close=walking && (eye.x-a.homeX)**2+(eye.z-a.homeZ)**2<(radius+4)**2
-        lift=fly(a,dt,close || !land.clear(kind,a.homeX,a.homeZ))
-      } else {
-        if (near<radius) a.panic=2.7+a.phase*0.17
-        a.panic=Math.max(0,a.panic-dt)
-        const alert=near<radius+(kind==='duck' ? 2 : 6) && !a.panic
-        const watch=alert ? difference(away+Math.PI-a.heading) : 0
-        a.watch+=(T.MathUtils.clamp(watch,-1.05,1.05)-a.watch)*Math.min(1,dt*6)
-        const browse=kind==='boar' ? 0.48+0.4*clamp(twilight+1) : kind==='roe' ? 0.28+0.65*lowSun : 0.28
-        const feeding=!alert && !a.panic ? clamp((Math.sin(t*0.72+a.phase)+2*browse-1)*3) : 0
-        a.feed+=(feeding-a.feed)*Math.min(1,dt*(alert || a.panic ? 7 : 3))
-        const roam=Math.sin(t*0.51)+Math.sin(t*0.87+a.phase)>0.1
-        let speed=kind==='duck' ? 0.48 : roam ? (kind==='fox' ? 1.05 : 0.56) : 0
-        if (alert) speed=0
-        const hx=a.homeX-a.x, hz=a.homeZ-a.z
-        if (hx*hx+hz*hz>(kind==='duck' ? 12 : 49)) a.direction=Math.atan2(hx,hz)
-        const desired=a.panic ? away+a.turn*0.24 : a.direction+Math.sin(t*0.49)*0.82
-        if (a.panic) speed=runningSpeed[kind]
-        move(a,dt,desired,speed*(1-0.78*a.feed))
-      }
-      const y=land.sample(district.surface,a.flight ? a.homeX : a.x,a.flight ? a.homeZ : a.z)
-      const distance2=d2+(eye.y-y-lift)**2
+      const circling=a.season==='settled' && a.flight>0
+      const y=land.sample(district.surface,circling ? a.homeX : a.x,circling ? a.homeZ : a.z)+lift
+      a.position.set(a.x,y,a.z)
+      const distance2=a.position.distanceToSquared(eye)
       if (distance2>range*range) continue
       const close=distance2<52**2
       let pitch=0
@@ -294,8 +408,10 @@ export function wildlife(scene:T.Scene,district:District) {
         const front=land.sample(district.surface,a.x+u,a.z+v)
         pitch=Math.atan2(rear-front,0.72)
       }
-      draw.animal(a,y+lift,t,close,pitch,-a.turn*a.spread*0.22)
+      if (!draw.animal(a,y,t,close,pitch,-a.turn*a.spread*0.22)) break
+      voices.push(a)
     }
     draw.end()
+    return voices
   }
 }

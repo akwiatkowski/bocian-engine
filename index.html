@@ -74,6 +74,10 @@
             <option value="168">7 d/s</option><option value="720">30 d/s</option>
           </select>
         </div>
+        <div class="line" id="ephemeris">
+          <span id="meridian"></span>
+          <span><svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9"/><path id="lunar-phase"/></svg><span id="moon"></span></span>
+        </div>
         <input type="range" min="0" max="364" id="year-track" aria-label="Day of year">
         <div id="months" aria-hidden="true"><span>Jan</span><span>Apr</span><span>Jul</span><span>Oct</span><span>Dec</span></div>
         <div class="line" id="jumps">
@@ -89,8 +93,21 @@
           <span id="fog-value"></span>
         </div>
         <p id="episode"></p>
+        <div class="line" id="experiments">
+          <button id="rewild" aria-pressed="false">Rewild land</button>
+          <button id="lab">Scenario lab</button>
+        </div>
+        <p id="succession-note">Stop farming from this date to watch open land turn into woodland.</p>
+        <div class="line" id="years" hidden>
+          <button data-years="1">1 yr</button><button data-years="5">5 yr</button>
+          <button data-years="15">15 yr</button><button data-years="30">30 yr</button>
+          <button data-years="50">50 yr</button>
+        </div>
         <button id="reset-weather">Clear weather history</button>
-        <dl id="weather-values" class="readings"></dl>
+        <dl id="observer-values" class="readings"></dl>
+        <details><summary>Regional weather</summary>
+          <dl id="weather-values" class="readings"></dl>
+        </details>
         <details>
           <summary>Weather memory</summary>
           <dl id="memory-values" class="readings"></dl>

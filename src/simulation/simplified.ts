@@ -1,7 +1,10 @@
 import { clamp } from '../land/grid'
 import { plants } from './plants'
 import { localConditions } from './environment'
-import { DAY, daylight, dayOfYear, type Models } from './models'
+import { DAY, dayOfYear, siteLocation, type Models } from './models'
+import { solarElevation } from './astronomy'
+import { drainage } from './drainage'
+import { succession } from './succession'
 
 // Model B: art-directed lowland Poland. Coefficients below are visual tuning
 // targets, not station data or predictions of safe real-world ice thickness.
@@ -22,7 +25,7 @@ function noise(key:number) {
   return ((bits ^ bits>>>16) >>> 0) / 2**32
 }
 
-const weather:Models['weather'] = (hour, seed, scenario) => {
+const weather:Models['weather'] = (hour, seed, scenario, location=siteLocation()) => {
   const day = dayOfYear(hour), localHour = (hour%DAY+DAY)%DAY
   const front = Math.floor(hour/FRONT)
   const phase = hour/FRONT-front
@@ -33,7 +36,7 @@ const weather:Models['weather'] = (hour, seed, scenario) => {
   const air = noise(key)*(1-change)+noise(key+8)*change
   const angle = TAU*(noise(key+1)*(1-change)+noise(key+9)*change)
   const summer = Math.cos(TAU*(day-199)/365)
-  const sun = Math.max(0, Math.cos(Math.PI*(localHour-12)/daylight(day)))
+  const sun = solarElevation(hour,location)
   let cloud = noise(key+2)
   let rain = cloud>0.74 && phase<0.42 ? 0.4+noise(key+3)*1.5 : 0
   let speed = 1+air*5
@@ -100,4 +103,4 @@ const hydrology:Models['hydrology'] = (m,runoff) => {
   m.waterLevel = Math.min(0.65,0.12*(m.groundwater-0.5)+m.flood*0.62-m.drought*0.45)
 }
 
-export const simplified:Models = {weather, cryosphere, soil, hydrology, vegetation:plants, local:localConditions}
+export const simplified:Models = {weather, cryosphere, soil, hydrology, vegetation:plants, local:localConditions, drainage, succession}

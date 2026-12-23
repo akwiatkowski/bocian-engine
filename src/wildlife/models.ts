@@ -194,11 +194,12 @@ export function models(scene:T.Scene) {
   return {
     begin() { drawn=bodies.count=tips.count=0 },
     animal(a:Pose,y:number,t:number,close:boolean,pitch:number,bank:number) {
-      if (drawn===LIMIT) return
+      if (drawn===LIMIT) return false
       drawn++
       root.makeRotationFromEuler(rotation.set(pitch,a.heading,bank)).scale(size.setScalar(a.scale)).setPosition(a.x,y,a.z)
       if (a.kind==='duck' || a.kind==='crane' || a.kind==='stork') bird(a,t,close)
       else mammal(a,t,close)
+      return true
     },
     end() {
       for (const mesh of batches) {

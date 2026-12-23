@@ -74,7 +74,7 @@ test('nearby stalks respect the exact diagonal and the blocked grid strip, then 
   const scene=new Scene(), eye=new Vector3(0,1.6,0)
   const update=agriculture(scene,{fields:[field],ground,fieldIds})
   const summer={day:195,memory:{heat:1100},revision:1,plants,weather:{windX:3,windZ:0},
-    environment:{cols:1,rows:1,spacing:32,drought:[0],wind:[3]}}
+    rewildSince:null,environment:{cols:1,rows:1,spacing:32,drought:[0],wind:[3],windX:[3],windZ:[0],wetness:[0],snow:[0],succession:[0]}}
   update(summer,eye)
   const stalks=scene.children.find(mesh=>mesh.count && mesh.instanceMatrix.array[5]>0.5)
   assert.ok(stalks,'standing grain should be visible')

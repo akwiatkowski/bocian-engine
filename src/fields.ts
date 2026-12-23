@@ -3,6 +3,7 @@ import { attribute, positionGeometry, time, vec3 } from 'three/tsl'
 import type { District } from './generate'
 import { Grid, clamp } from './land/grid'
 import { cell, type Crop, type FieldSite, type Growth, type WorldState } from './simulation/contracts'
+import { GRASS_COVER, PROTECTED } from './simulation/succession'
 import { inside, type Ring } from './world'
 
 // Metres at maturity. A tuft represents several plants in the denser crops.
@@ -99,11 +100,9 @@ function headSize(crop:Crop,g:Growth) {
 
 export function agriculture(scene:T.Scene,district:District) {
   const {ground,fields,fieldIds}=district
-  if (!fields.length) return () => {}
   const grid=new Grid(ground.cols,ground.rows,ground.spacing)
   const height=grid.sample(ground.heights)
   const rows=fields.map(f=>rowsFor(f.ring))
-  const wind=new T.Vector3()
   const material=new T.MeshLambertNodeMaterial({side:T.DoubleSide})
   const reach=attribute('reach','vec3')
   const phase=reach.z.sub(time.mul(1.6))
@@ -115,36 +114,52 @@ export function agriculture(scene:T.Scene,district:District) {
   const matrix=new T.Matrix4(), scale=new T.Vector3()
   const growth=new Map<number,Growth>()
   const sites=new Float32Array(LIMIT*6)
-  let used=0, revision=-1
+  let used=0, revision=-1, wild=false
 
-  function fieldAt(x:number,z:number) {
-    if (Math.abs(x)>grid.halfWidth || Math.abs(z)>grid.halfDepth) return 0
+  function groundIndex(x:number,z:number) {
+    if (Math.abs(x)>grid.halfWidth || Math.abs(z)>grid.halfDepth) return -1
     const col=Math.round((x+grid.halfWidth)/grid.step)
     const row=Math.round((z+grid.halfDepth)/grid.step)
-    return fieldIds[row*grid.cols+col]
+    return row*grid.cols+col
   }
 
   // Cache only the neighbourhood. Moving the window neither relocates individual
   // plants nor changes their vigour. The coarse mask excludes roads and water;
   // the exact polygon test clips oblique edges and indents between grid samples.
-  function locate(eye:T.Vector3) {
+  function locate(eye:T.Vector3,state:WorldState) {
     used=0
     previous.copy(eye)
-    if (eye.y-height(eye.x,eye.z)>RADIUS) return
+    wild=state.rewildSince!==null && state.hours>state.rewildSince
+    if ((!wild && !fields.length) || eye.y-height(eye.x,eye.z)>RADIUS) return
+    const env=state.environment
     const cx=Math.round(eye.x/PITCH), cz=Math.round(eye.z/PITCH)
     for (let j=cz-HALF;j<=cz+HALF;j++) for (let i=cx-HALF;i<=cx+HALF;i++) {
-      const id=fieldAt(i*PITCH,j*PITCH)
-      if (!id) continue
-      const {crop,ring}=fields[id-1]
-      const {alongX,slope}=rows[id-1]
-      const shift=(alongX ? i : j)*slope
-      const row=(alongX ? j : i)-Math.round(shift)
-      if ((crop==='maize' || crop==='potato') && row%2) continue
+      let x=i*PITCH, z=j*PITCH
+      const p=groundIndex(x,z)
+      if (p<0) continue
+      let id=fieldIds[p]
       const seed=Math.imul(i,73856093)^Math.imul(j,19349663)
       const jitter=(Math.imul(seed^(seed>>>13),1274126177)>>>0)/4294967296-0.5
-      const offset=shift-Math.round(shift)+jitter*(crop==='meadow' ? 0.9 : 0.16)
-      const x=(i+(alongX ? 0 : offset))*PITCH, z=(j+(alongX ? offset : 0))*PITCH
-      if (fieldAt(x,z)!==id || !inside(x,z,ring)) continue
+      // A stable rank replaces the rows gradually; wild tufts also occupy
+      // uncultivated ground and the gaps between wide maize rows.
+      if (wild && !(district.zones[p]&PROTECTED) && env.succession[cell(env,x,z)]>GRASS_COVER*(jitter+0.5)) {
+        id=0
+        x+=jitter*PITCH
+        z+=((seed&255)/255-0.5)*PITCH
+        const root=groundIndex(x,z)
+        if (root<0 || district.zones[root]&PROTECTED) continue
+      } else {
+        if (!id) continue
+        const {crop,ring}=fields[id-1]
+        const {alongX,slope}=rows[id-1]
+        const shift=(alongX ? i : j)*slope
+        const row=(alongX ? j : i)-Math.round(shift)
+        if ((crop==='maize' || crop==='potato') && row%2) continue
+        const offset=(shift-Math.round(shift)+jitter*(crop==='meadow' ? 0.9 : 0.16))*PITCH
+        if (alongX) z+=offset
+        else x+=offset
+        if (fieldIds[groundIndex(x,z)]!==id || !inside(x,z,ring)) continue
+      }
       const y=height(x,z)
       const distance=Math.hypot(eye.x-x,eye.y-y,eye.z-z)
       if (distance>=RADIUS) continue
@@ -160,43 +175,46 @@ export function agriculture(scene:T.Scene,district:District) {
   return (state:WorldState,eye:T.Vector3)=>{
     const moved=previous.distanceToSquared(eye)>=9
     if (!moved && revision===state.revision) return
-    if (moved) locate(eye)
+    if (moved || wild || state.rewildSince!==null) locate(eye,state)
     revision=state.revision
-    wind.set(state.weather.windX,0,state.weather.windZ).normalize()
     leaves.mesh.count=heads.mesh.count=0
     growth.clear()
     const env=state.environment
     for (let i=0;i<used;i+=6) {
       const id=sites[i], x=sites[i+1], y=sites[i+2], z=sites[i+3]
       const variation=sites[i+4], fade=sites[i+5]
-      const {crop,offsetDays}=fields[id-1]
+      const crop=id ? fields[id-1].crop : 'meadow'
       let g=growth.get(id)
       if (!g) {
-        g=state.plants.growth(crop,state,offsetDays)
+        g=state.plants.growth(id ? crop : 'grass',state,id ? fields[id-1].offsetDays : 0)
         growth.set(id,g)
       }
       if (!g.height || !g.density) continue
       const p=crops[crop], k=cell(env,x,z), dry=env.drought[k]
-      const h=p.height*g.height*fade*(1+variation*0.24)*(1-dry*0.3)
+      const shade=id ? 0 : clamp((env.succession[k]-0.14)/0.42)
+      const h=(id ? p.height : 1.15-0.86*shade)*g.height*fade*(1+variation*0.36)*(1-dry*0.3)
       const w=p.width*Math.sqrt(g.density)*fade
-      const bend=h*env.wind[k]
+      const windX=env.windX[k], windZ=env.windZ[k]
+      const snow=clamp(env.snow[k]/0.12)
       matrix.makeRotationY(variation*6.28).scale(scale.set(w,h,w)).setPosition(x,y-0.015,z)
-      tint.setHex(p.leaf).lerp(other.setHex(p.dry),Math.max(g.autumn,dry)).multiplyScalar(1+variation*0.45)
+      tint.setHex(p.leaf).lerp(other.setHex(p.dry),Math.max(g.autumn,dry))
+        .multiplyScalar((1+variation*0.45)*(1-env.wetness[k]*0.29)*(1-shade*0.38))
+        .lerp(other.setHex(0xeaf0fa),snow*0.65)
       const n=leaves.mesh.count++
       leaves.mesh.setMatrixAt(n,matrix)
       leaves.mesh.setColorAt(n,tint)
       // Inverse yaw and width keep the tip and head moving together in metres.
-      const mtx=matrix.elements, phase=(x*wind.x+z*wind.z)*0.12
-      const factor=bend/(w*w)
-      leaves.reach.setXYZ(n,(mtx[0]*wind.x+mtx[2]*wind.z)*factor,(mtx[8]*wind.x+mtx[10]*wind.z)*factor,phase)
+      const mtx=matrix.elements, phase=(x*windX+z*windZ)*0.12/Math.max(1,env.wind[k])
+      const factor=h/(w*w)
+      leaves.reach.setXYZ(n,(mtx[0]*windX+mtx[2]*windZ)*factor,(mtx[8]*windX+mtx[10]*windZ)*factor,phase)
       const r=headSize(crop,g)*fade
       if (r<=0.005) continue
       const m=heads.mesh.count++
       const tall=crop==='wheat' || crop==='maize'
       matrix.makeScale(r,tall ? r*2.2 : r*0.78,r).setPosition(x,y+h-0.015,z)
       heads.mesh.setMatrixAt(m,matrix)
-      heads.mesh.setColorAt(m,tint.setHex(p.flower).lerp(other.setHex(p.dry),dry))
-      heads.reach.setXYZ(m,wind.x*bend/r,wind.z*bend/r,phase)
+      heads.mesh.setColorAt(m,tint.setHex(p.flower).lerp(other.setHex(p.dry),dry).lerp(other.setHex(0xeaf0fa),snow))
+      heads.reach.setXYZ(m,windX*h/r,windZ*h/r,phase)
     }
     upload(leaves)
     upload(heads)

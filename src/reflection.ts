@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { cameraPosition, cameraViewMatrix, float, positionWorld, reflector, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
-import type { WorldState } from './simulation/contracts'
+import { cell, type WorldState } from './simulation/contracts'
 
 // One mirror for the nearest reach, not one extra scene pass per pond. Coplanar
 // tiles share it. A more distant reach at another level uses its own water colour.
@@ -27,25 +27,30 @@ export function reflection(scene: T.Scene, water: T.Mesh[]) {
   reflected.normalNode = normal
   reflected.emissiveNode = mirror.rgb.mul(weight).mul(float(1).sub(strength.mul(0.32)))
   const materials = new Set<T.MeshPhongNodeMaterial>()
-  const reaches = water.map(mesh => {
-    if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere()
-    if (mesh.material instanceof T.MeshPhongNodeMaterial) {
-      mesh.material.normalNode = normal
-      materials.add(mesh.material)
-    }
-    return {mesh, original:mesh.material, sphere:mesh.geometry.boundingSphere!}
-  })
+  const reaches:{mesh:T.Mesh; original:T.Mesh['material']; sphere:T.Sphere}[] = []
   const localEye = new T.Vector3(), silt = new T.Color(0xf1b075)
-  let revision = -1
+  let revision = -1, previous = -1
   return (eye:T.Vector3, enabled:boolean, state:WorldState) => {
-    if (revision !== state.revision) {
+    // Inland hollows may first acquire a surface years into a replay.
+    while (reaches.length<water.length) {
+      const mesh = water[reaches.length]
+      if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere()
+      if (mesh.material instanceof T.MeshPhongNodeMaterial && !materials.has(mesh.material)) {
+        mesh.material.normalNode = normal
+        materials.add(mesh.material)
+      }
+      reaches.push({mesh, original:mesh.material, sphere:mesh.geometry.boundingSphere!})
+    }
+    const grid = state.environment
+    const k = cell(grid,eye.x,eye.z)
+    if (revision!==state.revision || previous!==k) {
       revision = state.revision
-      const {windX,windZ,rain} = state.weather
-      direction.value.set(windX,windZ)
+      previous = k
+      direction.value.set(grid.windX[k],grid.windZ[k])
       const speed = direction.value.length()
       direction.value.normalize()
-      strength.value = Math.min(1,speed/14+rain*0.055)
-      const turbidity = 0.8*state.memory.flood+0.2*state.memory.mud
+      strength.value = Math.min(1,speed/14+grid.rain[k]*0.055)
+      const turbidity = 0.8*grid.flood[k]+0.2*state.memory.mud
       reflected.color.setHex(0xb8cbd2).lerp(silt,turbidity)
       reflected.roughness = 0.18+0.38*strength.value
       for (const material of materials) material.color.setHex(0xffffff).lerp(silt,turbidity)
@@ -63,7 +68,7 @@ export function reflection(scene: T.Scene, water: T.Mesh[]) {
     mirror.target.position.y = plane
     for (const {mesh,original,sphere} of reaches) {
       const level = sphere.center.y+mesh.position.y
-      mesh.material = distance<155 && Math.abs(plane-level)<0.65 ? reflected : original
+      mesh.material = mesh.visible && distance<155 && eye.y>level && Math.abs(plane-level)<0.65 ? reflected : original
     }
   }
 }

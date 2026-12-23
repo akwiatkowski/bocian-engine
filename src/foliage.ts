@@ -6,6 +6,9 @@ import { axisX, axisY, axisZ, bindAxes, localShift } from './instanceSpace'
 import { groundCover, poses } from './cover'
 import type { District } from './generate'
 import type { Quality } from './quality'
+import { attributes, regrowth, type CrownTile } from './regrowth'
+import { YEAR } from './simulation/models'
+import { treeAge } from './simulation/succession'
 import { cell, type Species, type WorldState } from './simulation/contracts'
 
 export interface Stand {
@@ -16,13 +19,11 @@ export interface Stand {
   sites: Float32Array
 }
 
-interface CrownTile {
-  shape: TreePart
-  x: number
-  z: number
-  mesh: T.InstancedMesh
-  attrs: {plant:T.InstancedBufferAttribute; fork:T.InstancedBufferAttribute; tint:T.InstancedBufferAttribute}
-  reach: number
+// Model B: younger crowns have more room to expand. Above the surveyed
+// fork, half the remaining increase is reached after twenty simulated years.
+function development(hours:number) {
+  const years=Math.max(0,hours/YEAR)
+  return years/(years+20)
 }
 
 const MARGIN = TILE / Math.SQRT2 // tile centre to corner, metres
@@ -44,43 +45,48 @@ function growthKey(species: Species, offset: number) {
 
 type Layer = 'coarse' | 'broadleaf' | 'evergreen' | 'wood' | 'limb' | 'bud' | Cover
 
-// Update two small lookup tables, not every tree or grass blade. The first is
-// indexed by species and phenological offset. The second mirrors cell() using
-// nearest texels and clamp-to-edge sampling on the centred environment grid.
+// Update small lookup tables, not every tree or grass blade. The calendar
+// uses species and offset. Both local textures mirror cell() with nearest
+// texels and clamp-to-edge sampling on the centred environment grid.
 function plantMaterials() {
   const growth=new Uint8ClampedArray(WIDTH*8)
   const calendar=new T.DataTexture(new Uint8Array(growth.buffer),WIDTH,2)
-  const local=new T.DataTexture()
+  const local=new T.DataTexture(), site=new T.DataTexture()
+  site.type=T.HalfFloatType
   const gridScale=uniform(new T.Vector2())
-  const wind=uniform(new T.Vector2())
-  const wetness=uniform(0), damage=uniform(0), level=uniform(0)
+  const windScale=uniform(0), damage=uniform(0), age=uniform(0)
   const materials=new Map<Layer,T.Material>()
   const color=new T.Color()
-  let revision=-1, bare=false, moving=false
+  let revision=-1, bare=false, moving=false, colonies=false
   function update(state:WorldState, blowing:boolean) {
     if (state.revision===revision && moving===blowing) return bare
     moving=blowing
-    const {windX,windZ}=state.weather
-    if (blowing) wind.value.set(windX,windZ).normalize()
-    else wind.value.set(0,0)
+    windScale.value=blowing ? 1/30 : 0
     if (state.revision===revision) return bare
     revision=state.revision
-    wetness.value=state.memory.wetness
+    age.value=development(state.hours)
     damage.value=state.memory.damage
-    level.value=state.memory.waterLevel
     const grid=state.environment
     if (!local.image.data) {
       local.image={data:new Uint8Array(grid.cols*grid.rows*4),width:grid.cols,height:grid.rows}
+      site.image={data:new Uint16Array(grid.cols*grid.rows*4),width:grid.cols,height:grid.rows}
       gridScale.value.set(1/(grid.cols*grid.spacing),1/(grid.rows*grid.spacing))
     }
-    const cells=local.image.data
+    const cells=local.image.data, spatial=site.image.data
+    const half=T.DataUtils.toHalfFloat
+    colonies=false
     for (let i=0,p=0; i<grid.drought.length; i++,p+=4) {
       cells[p]=grid.drought[i]*255
       cells[p+1]=Math.min(1,grid.snow[i]/0.12)*255 // loaded branches at 12 cm ground cover
       cells[p+2]=grid.exposure[i]*255
-      cells[p+3]=Math.min(1,grid.wind[i]/30)*255 // m/s
+      cells[p+3]=grid.wetness[i]*255
+      spatial[p]=half(grid.windX[i])
+      spatial[p+1]=half(grid.windZ[i])
+      spatial[p+2]=half(grid.waterLevel[i])
+      spatial[p+3]=half(grid.succession[i])
+      if (grid.succession[i]>0.045) colonies=true
     }
-    local.needsUpdate=true
+    local.needsUpdate=site.needsUpdate=true
     bare=true
     let i=0
     for (const kind of SPECIES) {
@@ -112,8 +118,10 @@ function plantMaterials() {
     materials.set(layer,mat)
     const plant=attribute('plant','vec4'), pivot=attribute('fork','vec4')
     const origin=cover ? plant.xz : pivot.xz
-    const climate=texture(local,origin.mul(gridScale).add(0.5),0)
-    const dry=climate.r, snow=climate.g
+    const uv=origin.mul(gridScale).add(0.5)
+    const climate=texture(local,uv,0), terrain=texture(site,uv,0)
+    const dry=climate.r, snow=climate.g, wetness=climate.a
+    const wind=terrain.xy.mul(windScale)
     const phase=texture(calendar,vec2(plant.w,0.25),0)
     const palette=texture(calendar,vec2(plant.w,0.75),0)
     const base=attribute('tint','vec3')
@@ -126,7 +134,7 @@ function plantMaterials() {
       const flower=layer===Cover.Flower || layer===Cover.WaterFlower
       const dormant=float(1).sub(phase.r)
       const stress=max(dry,max(phase.g,dormant))
-      if (aquatic) lift=level
+      if (aquatic) lift=terrain.z
       if (layer===Cover.Litter) {
         size=phase.g.mul(1.7).min(1)
       } else if (layer===Cover.Moss) {
@@ -192,23 +200,19 @@ function plantMaterials() {
     const broken=step(pivot.w,damage.mul(climate.b.mul(0.39).add(0.14)))
     const shift=direction.mul(offset.y.mul(SIN).add(along.mul(COS-1)))
     const drop=offset.y.mul(COS-1).sub(along.mul(SIN))
-    const pose=cover ? vec3(0,lift,0) : vec3(shift.x,drop,shift.y).mul(broken)
-    const wave=dot(world.xz,wind).mul(0.12).sub(time.mul(1.6))
+    // Scale around the common fork (the ground for new recruits), not
+    // around individual clump centres. Storm rotation uses that same pivot.
+    const curve=attribute('maturity','vec3')
+    const expansion=smoothstep(curve.y,curve.z,terrain.w).mul(curve.x.mul(age).add(1))
+    const movement=offset.mul(expansion.sub(1)).add(vec3(shift.x,drop,shift.y).mul(broken).mul(expansion))
+    const pose=cover ? vec3(0,lift,0) : movement
+    const wave=dot(world.xz,wind).mul(0.45).sub(time.mul(1.6))
     const gust=wave.sin().mul(0.52).add(wave.mul(4.7).sin().mul(0.14)).add(0.84)
-    const sway=wind.mul(gust).mul(climate.a).mul(flex)
+    const sway=wind.mul(gust).mul(flex).mul(cover ? 1 : expansion)
     mat.positionNode=scaled.add(localShift(flex===0 ? pose : pose.add(vec3(sway.x,0,sway.y))))
     return mat
   }
-  return {material,update}
-}
-
-function attributes(geometry:T.BufferGeometry, count:number, tint=new T.InstancedBufferAttribute(new Float32Array(count*3),3)) {
-  const plant=new T.InstancedBufferAttribute(new Float32Array(count*4),4)
-  const fork=new T.InstancedBufferAttribute(new Float32Array(count*4),4)
-  geometry.setAttribute('plant',plant)
-  geometry.setAttribute('fork',fork)
-  geometry.setAttribute('tint',tint)
-  return {plant,fork,tint}
+  return {material,update,get colonies(){ return colonies }}
 }
 
 function bindStand({mesh,shape,sites}:Stand,district:District) {
@@ -224,6 +228,8 @@ function bindStand({mesh,shape,sites}:Stand,district:District) {
     const tree=district.trees[sites[j]]
     const kind=tree?.species ?? (shape==='spruce' ? 'spruce' : 'alder')
     attrs.plant.setXYZW(i,x,y,z,growthKey(kind,tree?.offsetDays ?? 0))
+    const potential=tree ? 0.5*Math.max(0,1-treeAge(tree,0)/80) : 0
+    attrs.maturity.setXYZ(i,potential,-1,0)
     if (tree) {
       const seed=Math.imul(Math.round(tree.x*100),73856093)^Math.imul(Math.round(tree.z*100),19349663)
       const chance=((seed>>>0)+1)/4294967296
@@ -232,13 +238,13 @@ function bindStand({mesh,shape,sites}:Stand,district:District) {
     } else attrs.fork.setXYZW(i,x,y,z,1)
   }
   if (!mesh.boundingSphere) mesh.computeBoundingSphere()
-  mesh.boundingSphere!.radius+=margin
+  mesh.boundingSphere!.radius+=margin*1.5
   return {attrs,reach:margin}
 }
 
 // Use the same hinge for the distance and frustum tests as on the GPU. Only
 // inspect nearby tiles, and only while a storm is in the simulation memory.
-function bendCentre(center:T.Vector3, fork:T.InstancedBufferAttribute, i:number, state:WorldState) {
+function bendCentre(center:T.Vector3, fork:T.InterleavedBufferAttribute, i:number, state:WorldState) {
   const x=fork.getX(i), y=fork.getY(i), z=fork.getZ(i), chance=fork.getW(i)
   const grid=state.environment
   const exposure=Math.floor(grid.exposure[cell(grid,x,z)]*255)/255
@@ -267,10 +273,9 @@ function capacity(tiles:CrownTile[]) {
 }
 
 export function vegetation(scene:T.Scene, stands:Stand[], district:District) {
-  const {material,update}=plantMaterials()
+  const plants=plantMaterials()
+  const {material,update}=plants
   const cover=groundCover(scene,district.tiles,material,growthKey)
-  const matrix=new T.Matrix4(), scale=new T.Vector3()
-  const frustum=new T.Frustum(), bounds=new T.Sphere()
   const crowns:CrownTile[]=[]
   for (const stand of stands) {
     const {mesh,shape,x,z}=stand
@@ -278,6 +283,28 @@ export function vegetation(scene:T.Scene, stands:Stand[], district:District) {
     mesh.material=material(shape==='limb' || shape==='bud' ? shape : 'coarse')
     if (shape!=='limb' && shape!=='bud') crowns.push({shape,x,z,mesh,attrs,reach})
   }
+  const detail=crownDetail(scene,crowns,material)
+  const grove=new T.Group()
+  let recruits:typeof detail|undefined
+  return (camera:T.Camera, eye:T.Vector3, altitude:number, quality:Quality, state:WorldState)=>{
+    const bare=update(state,quality.wind)
+    cover(eye,altitude)
+    const radius=altitude>quality.foliage+20 ? 0 : quality.foliage
+    detail(camera,eye,radius,state,bare)
+    grove.visible=plants.colonies
+    if (!grove.visible) return
+    if (!recruits) {
+      const tiles=regrowth(grove,district,state.environment,material,growthKey)
+      recruits=crownDetail(grove,tiles,material)
+      scene.add(grove)
+    }
+    recruits(camera,eye,radius,state,bare)
+  }
+}
+
+function crownDetail(scene:T.Scene|T.Group,crowns:CrownTile[],material:(layer:Layer)=>T.Material) {
+  const matrix=new T.Matrix4(), scale=new T.Vector3()
+  const frustum=new T.Frustum(), bounds=new T.Sphere()
   const layers = (['leaves','needles','spruce'] as const).map(shape=>{
     const tiles=crowns.filter(s=>s.shape===shape)
     const geo=branchGeometry(shape)
@@ -287,6 +314,7 @@ export function vegetation(scene:T.Scene, stands:Stand[], district:District) {
     const attrs=attributes(geo.leaves,limit)
     geo.branches.setAttribute('plant',attrs.plant)
     geo.branches.setAttribute('fork',attrs.fork)
+    geo.branches.setAttribute('maturity',attrs.maturity)
     leaves.instanceMatrix.setUsage(T.DynamicDrawUsage)
     wood.instanceMatrix=leaves.instanceMatrix
     const axes=bindAxes(leaves).setUsage(T.DynamicDrawUsage)
@@ -300,18 +328,18 @@ export function vegetation(scene:T.Scene, stands:Stand[], district:District) {
     return {shape,leaves,wood,attrs,axes,sources,indices,tiles}
   })
   const previous=new T.Vector3(Infinity,0,Infinity), rotation=new T.Quaternion()
-  let lastRadius=-1, lastZoom=0, lastDamage=0
-  return (camera:T.Camera, eye:T.Vector3, altitude:number, quality:Quality, state:WorldState)=>{
-    const bare=update(state,quality.wind)
-    cover(eye,altitude)
-    const radius=altitude>quality.foliage+20 ? 0 : quality.foliage
+  let lastRadius=-1, lastZoom=0, lastDamage=0, lastMonth=-1
+  return (camera:T.Camera, eye:T.Vector3, radius:number, state:WorldState,bare:boolean)=>{
     const zoom=camera.projectionMatrix.elements[0]
     const broadleaf=layers[0].leaves
     broadleaf.visible=!bare && broadleaf.count>0
     const damage=state.memory.damage
-    if (lastRadius===radius && (!radius || (damage===lastDamage && previous.distanceToSquared(eye)<0.25 &&
+    const month=Math.floor((state.hours-(state.rewildSince ?? 0))*12/YEAR)
+    if (lastRadius===radius && (!radius || (damage===lastDamage && month===lastMonth && previous.distanceToSquared(eye)<0.25 &&
       rotation.angleTo(camera.quaternion)<TURN && lastZoom===zoom))) return
+    lastMonth=month
     lastDamage=damage
+    const age=development(state.hours)
     previous.copy(eye)
     rotation.copy(camera.quaternion)
     lastZoom=zoom
@@ -332,16 +360,25 @@ export function vegetation(scene:T.Scene, stands:Stand[], district:District) {
         for (let i=0; i<mesh.count; i++) {
           const p=i*16+12
           bounds.center.fromArray(data,p)
-          if (damage) bendCentre(bounds.center,source.fork,i,state)
+          const {fork,maturity}=source
+          let expansion=1+maturity.getX(i)*age
+          if (maturity.getY(i)>0) {
+            const k=cell(state.environment,fork.getX(i),fork.getZ(i))
+            expansion=T.MathUtils.smoothstep(state.environment.succession[k],maturity.getY(i),maturity.getZ(i))
+            if (expansion<0.08) continue
+          }
+          bounds.center.lerp(scale.fromBufferAttribute(fork,i),1-expansion)
+          if (damage) bendCentre(bounds.center,fork,i,state)
           const distance=bounds.center.distanceToSquared(eye)
           if (distance>radius*radius) continue
           mesh.getMatrixAt(i,matrix)
-          bounds.radius=matrix.getMaxScaleOnAxis()*1.5+0.5+Math.sqrt(distance)*TURN
+          bounds.radius=matrix.getMaxScaleOnAxis()*1.5*expansion+0.5+Math.sqrt(distance)*TURN
           if (!frustum.intersectsSphere(bounds)) continue
           sources[count]=mesh
           indices[count]=i
           attrs.plant.copyAt(count,source.plant,i)
-          attrs.fork.copyAt(count,source.fork,i)
+          attrs.fork.setXYZW(count,fork.getX(i),fork.getY(i),fork.getZ(i),fork.getW(i))
+          attrs.maturity.setXYZ(count,maturity.getX(i),maturity.getY(i),maturity.getZ(i))
           attrs.tint.copyAt(count,source.tint,i)
           leaves.setMatrixAt(count++,matrix)
           const blend=T.MathUtils.smoothstep(Math.sqrt(distance)/radius,0.65,1)
@@ -359,7 +396,10 @@ export function vegetation(scene:T.Scene, stands:Stand[], district:District) {
       axes.clearUpdateRanges()
       axes.addUpdateRange(0,count*axes.stride)
       axes.needsUpdate=true
-      for (const attr of [leaves.instanceMatrix,attrs.plant,attrs.fork,attrs.tint]) {
+      attrs.stems.clearUpdateRanges()
+      attrs.stems.addUpdateRange(0,count*attrs.stems.stride)
+      attrs.stems.needsUpdate=true
+      for (const attr of [leaves.instanceMatrix,attrs.plant,attrs.tint]) {
         attr.clearUpdateRanges()
         attr.addUpdateRange(0,count*attr.itemSize)
         attr.needsUpdate=true

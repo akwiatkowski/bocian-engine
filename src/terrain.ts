@@ -1,4 +1,4 @@
-import type { Batch, Vec } from './batch'
+import type { Batch } from './batch'
 import { random, type Height, type Point, type World } from './world'
 import { Grid, Zone, clamp } from './land/grid'
 import { buildTransport } from './land/transport'
@@ -32,7 +32,6 @@ const PALETTE = {
   meadow: [0x788e48, 0xb9bd70], grass: [0x759650, 0xa2bb66],
   forest: [0x435f3b, 0x88934f], marsh: [0x616d42, 0xa3a25b],
   farm: [0xb69b53, 0xe2c677], bank: [0x867958, 0xc3b27e],
-  water: [0x316976, 0x70a798],
 }
 const SHORE = 5
 const BANK = 18
@@ -94,9 +93,9 @@ export function buildTerrain(world: World, b: Batch): Land {
       const fleck = jitter() - 0.5
       y += (1 - route) * clamp(d / SHORE) * (patch - 0.5 + fleck * 0.32) * 0.28
       ground[i] = y
-      // Extend the water mesh under the floodplain. Keep it below dry hollows
-      // and bury the outer edge even at the model's highest flood stage.
-      if (d >= 0) level[i] = Math.min(water, y - 0.75 * d / FLOOD_BAND)
+      // Keep the surveyed head at low banks. Beyond this strip only a routed
+      // flood or a filled depression can put water above the terrain.
+      if (d >= 0) level[i] = d<FLOOD_BAND ? Math.min(water,y-0.01) : y-1
       heights[i] = d < 0 ? water : y
       if (flags & (Zone.Road | Zone.Rail)) heights[i] = grade[i] + (flags & Zone.Rail ? 0.17 : 0.08)
       let palette = grass[i] ? PALETTE.grass : PALETTE.meadow
@@ -122,7 +121,6 @@ export function buildTerrain(world: World, b: Batch): Land {
   }
   b.level = 0
   b.ground(ground, colors, cols, rows, resolution)
-  drawWater(b, grid, shore, level)
   const bridges: Deck[] = []
   const routes = buildTransport(world, b, grid, grid.sample(grade), grid.sample(shore), zone, heights, bridges)
   const decks: Deck[] = []
@@ -233,26 +231,6 @@ function mapWater(world: World, grid: Grid, grade: Float32Array, valley: Float32
     shore[i] = Math.min(shore[i], stream[i])
   }
   return { shore, level, lake }
-}
-
-function drawWater(b: Batch, grid: Grid, shore: Float32Array, level: Float32Array) {
-  const { step, cols, rows } = grid
-  const jitter = random(5217)
-  for (let row = 0; row < rows - 1; row++) {
-    const z = row * step - grid.halfDepth
-    for (let col = 0; col < cols - 1; col++) {
-      const i = row * cols + col
-      const edge = Math.min(shore[i], shore[i + 1], shore[i + cols], shore[i + cols + 1])
-      if (edge >= FLOOD_BAND) continue
-      const x = col * step - grid.halfWidth
-      // Match PlaneGeometry's diagonal: water depth is then linear inside
-      // each triangle, including where the channel gradient changes.
-      const west: Vec = [x, level[i+cols], z+step], east: Vec = [x+step, level[i+1], z]
-      const shallows = 0.8 * clamp(1 + edge / 14) + 0.16 * noise(x / 19, z / 7)
-      b.water([x, level[i], z], west, east, mix(PALETTE.water[0], PALETTE.water[1], shallows + jitter() * 0.04))
-      b.water(west, [x+step, level[i+cols+1], z+step], east, mix(PALETTE.water[0], PALETTE.water[1], shallows + jitter() * 0.04))
-    }
-  }
 }
 
 function mix(a: number, b: number, t: number) {

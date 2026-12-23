@@ -11,13 +11,13 @@ export function exposure(grid:Environment) {
   raster.magFilter = raster.minFilter = T.LinearFilter
   const uv = positionWorld.xz.div(vec2(cols*spacing,rows*spacing)).add(0.5)
   const site = texture(raster,uv)
-  const wet = uniform(0), light = uniform(1), damage = uniform(0)
+  const light = uniform(1), damage = uniform(0)
   const snow = vec3(0.88,0.93,1)
   // Sills and flat roofs collect more snow than steep pitches. South-facing
   // slopes shed their cap first. Sheltered vertical walls retain their paint.
   const pitch = normalWorld.y.smoothstep(0.25,0.86)
   const blanket = site.r.mul(pitch).mul(normalWorld.z.max(0).mul(-0.2).add(1))
-  const film = wet.mul(0.27).add(site.b.mul(0.17))
+  const film = site.a.mul(0.27).add(site.b.mul(0.17))
   const finish = new T.MeshLambertNodeMaterial({side:T.DoubleSide})
   const base = vertexColor().rgb
   // Scattered missing tile colour on exposed pitched faces during a gale.
@@ -42,7 +42,6 @@ export function exposure(grid:Environment) {
     autumn.value = leaves.autumn
     pumpkin.visible = day>=235 && day<305 && m.snow<0.04 // late summer until harvest
     damage.value = m.damage
-    wet.value = m.wetness
     // Rain washes out tracks before the next dry spell. Wheel ruts take water.
     track.visible = m.puddles<0.72 && m.snow<0.35
     track.color.setScalar(1+m.snow*7)
@@ -53,7 +52,7 @@ export function exposure(grid:Environment) {
       bytes[p] = 255*Math.min(1,g.snow[i]/0.12)
       bytes[p+1] = 255*g.drought[i]
       bytes[p+2] = 255*g.flood[i]
-      bytes[p+3] = 255
+      bytes[p+3] = 255*g.wetness[i]
     }
     raster.needsUpdate = true
   }

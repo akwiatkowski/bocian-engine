@@ -1,22 +1,66 @@
 import * as T from 'three/webgpu'
 import type { District } from './generate'
-import { clamp, Grid } from './land/grid'
+import { clamp, Grid, Zone } from './land/grid'
 import { cell, type WorldState } from './simulation/contracts'
 import { DAY } from './simulation/models'
+import { lightning } from './simulation/fronts'
+import type { Voice } from './wildlife'
 import { random } from './world'
 
 const TILE = 16 // metres, one representative source of each kind per tile
 const TAU = 2*Math.PI
 
 interface Mixer {
-  update(camera:T.Camera,anchor:T.Vector3,plan:boolean,indoors:boolean,state:WorldState,night:number,hours:number):void
+  update(camera:T.Camera,anchor:T.Vector3,plan:boolean,indoors:boolean,state:WorldState,night:number,hours:number,voices:readonly Voice[]):void
   mute():void
+}
+
+// OpenStax University Physics I, 17.2 and 17.7. Approximate a moving
+// listener by the change in range to the actual motor. Reject discontinuities.
+export function soundSpeed(temperature:number) {
+  return 331*Math.sqrt(1+temperature/273.15)
+}
+
+export function doppler(previous:number,distance:number,dt:number,speedOfSound:number) {
+  if (dt<=0 || dt>0.5) return 1
+  const closing=(previous-distance)/dt
+  return Math.abs(closing)>65 ? 1 : speedOfSound/(speedOfSound-closing)
+}
+
+// One real-time rumble per flash. Dropped strikes during fast-forward are
+// consumed, not queued to play once the clock stops.
+export function thunderClock() {
+  let lastStrike:number|undefined, next=0
+  return (id:number,now:number,distance:number,speedOfSound:number)=>{
+    if (id===lastStrike) return
+    lastStrike=id
+    if (now<next) return
+    const delay=distance/speedOfSound
+    next=now+delay+4
+    return delay
+  }
+}
+
+export function insectActivity(day:number,temperature:number,wind:number,rain:number,night:number) {
+  const season=clamp((day-95)/55)*clamp((305-day)/50)
+  return season*clamp((temperature-10)/10)*clamp(1-wind/9)*clamp(1-rain/2)*(0.23+0.77*night)
+}
+
+// Rotate through audible animals instead of inventing a bird at a random tree.
+export function caller(voices:readonly Voice[],eye:T.Vector3,night:number,start:number) {
+  for (let i=0;i<voices.length;i++) {
+    const voice=voices[(i+start)%voices.length]
+    if (voice.feed>0.7 || voice.position.distanceToSquared(eye)>100**2) continue
+    const nocturnal=voice.kind==='boar' || voice.kind==='fox'
+    if (nocturnal && night<0.25 || !nocturnal && night>0.85 && voice.kind!=='roe') continue
+    return voice
+  }
 }
 
 // Do the map work once, and only for listeners who have opted in. Keep the
 // deepest channel sample in each tile so a frozen bank doesn't silence a river.
 function sources(district:District) {
-  const {ground,trees,shore,lake,level,clearance} = district
+  const {ground,trees,shore,lake,surface,clearance,zones} = district
   const grid = new Grid(ground.cols,ground.rows,ground.spacing)
   const height = grid.sample(ground.heights)
   const woods = new Map<number,T.Vector3>(), homes = new Map<number,T.Vector3>()
@@ -38,8 +82,8 @@ function sources(district:District) {
     const key = tile(x,z), previous = rivers.get(key)
     if (previous===undefined || shore[i]<shore[previous]) rivers.set(key,i)
   }
-  const river = new T.Vector3()
-  const nearby = {trees:[] as T.Vector3[], homes:[] as T.Vector3[], river, flowing:false}
+  const river = new T.Vector3(), grass = new T.Vector3()
+  const nearby = {trees:[] as T.Vector3[], homes:[] as T.Vector3[], river, flowing:false, grass, meadow:false}
   const last = new T.Vector3(Infinity,0,Infinity)
   let revision = -1
   function around(eye:T.Vector3,state:WorldState) {
@@ -47,7 +91,24 @@ function sources(district:District) {
     revision = state.revision
     last.copy(eye)
     nearby.trees.length = nearby.homes.length = 0
-    nearby.flowing = false
+    nearby.flowing = nearby.meadow = false
+    // A short, fixed-radius search finds a real dry verge even on a treeless map.
+    let verge = 32**2
+    const col = Math.round((eye.x+grid.halfWidth)/grid.step)
+    const row = Math.round((eye.z+grid.halfDepth)/grid.step)
+    const stride = Math.max(1,Math.round(6/grid.step))
+    for (let dx=-4;dx<=4;dx++) for (let dz=-4;dz<=4;dz++) {
+      const u=col+dx*stride, v=row+dz*stride
+      if (u<0 || v<0 || u>=grid.cols || v>=grid.rows) continue
+      const i=v*grid.cols+u
+      if (zones[i]&(Zone.Road|Zone.Water|Zone.Building|Zone.Rail) || clearance[i]<=0) continue
+      const x=u*grid.step-grid.halfWidth, z=v*grid.step-grid.halfDepth
+      const d=(x-eye.x)**2+(z-eye.z)**2
+      if (d>=verge || d<5**2) continue
+      verge=d
+      grass.set(x,surface[i]+0.3,z)
+      nearby.meadow=true
+    }
     const center = tile(eye.x,eye.z)
     let nearest = 96**2
     for (let dx=-6;dx<=6;dx++) for (let dz=-6;dz<=6;dz++) {
@@ -62,10 +123,11 @@ function sources(district:District) {
       const distance = (x-eye.x)**2+(z-eye.z)**2
       if (distance>=nearest) continue
       nearest = distance
-      river.set(x,level[i]+state.memory.waterLevel,z)
+      river.set(x,surface[i],z)
       nearby.flowing = true
     }
     nearby.trees.sort((a,b)=>a.distanceToSquared(eye)-b.distanceToSquared(eye))
+    nearby.homes.sort((a,b)=>a.distanceToSquared(eye)-b.distanceToSquared(eye))
     return nearby
   }
   return {around,churches}
@@ -103,12 +165,39 @@ function recordings(context:AudioContext) {
     rumble += (noise-rumble)*0.065
     return rumble+0.052*Math.sin(TAU*235*t)+knock*(noise*0.45+0.25*Math.sin(TAU*140*t))
   })
-  const song = clip(0.72,t=>{
-    const note = Math.floor(t/0.18), u = t%0.18
-    if (u>0.125) return 0
-    const sweep = note%2 ? 3650-5300*u : 2380+6200*u
-    return 0.075*Math.sin(Math.PI*u/0.125)**2*Math.sin(TAU*u*(sweep+note*80))
+  const insects = clip(3,t=>{
+    const u=t%0.42
+    if (u>0.16 || t>2.5) return 0
+    const pulse=Math.sin(Math.PI*(u%0.04)/0.04)**2
+    return 0.075*pulse*Math.sin(TAU*(4410*t+0.24*Math.sin(75*t)))
   })
+  let bass=0, crack=0
+  const thunder = clip(3.8,(t,noise)=>{
+    bass+=(noise-bass)*0.024
+    crack+=(noise-crack)*0.21
+    const tail=Math.exp(-1.32*t)*(1+0.35*Math.sin(13*t)+0.26*Math.sin(29*t))
+    return Math.min(1,t*120)*(bass*tail*2+crack*0.52*Math.exp(-t*9))
+  })
+  const calls = {
+    stork:clip(0.9,(t,noise)=>noise*0.44*Math.exp(-210*(t%0.064))),
+    crane:clip(1.05,t=>{
+      const u=t%0.53, phase=TAU*u*(660-220*u)+0.38*Math.sin(118*u)
+      return 0.073*Math.sin(Math.PI*u/0.53)**2*(Math.sin(phase)+0.7*Math.sin(2*phase)+0.4*Math.sin(3*phase))
+    }),
+    duck:clip(0.8,(t,noise)=>{
+      const u=t%0.4, phase=TAU*u*(365-250*u)
+      return 0.075*Math.sin(Math.PI*u/0.4)**3*(Math.sin(phase)+Math.sin(3*phase)+0.42*noise)
+    }),
+    boar:clip(0.72,(t,noise)=>{
+      const u=t%0.36
+      return 0.15*Math.sin(Math.PI*u/0.36)**2*(Math.sin(TAU*u*(120-85*u))+0.55*noise)
+    }),
+    fox:clip(0.6,(t,noise)=>{
+      const phase=TAU*t*(880-590*t)
+      return 0.065*Math.sin(Math.PI*t/0.6)**2*(Math.sin(phase)+0.6*Math.sin(3*phase)+0.5*noise)
+    }),
+    roe:clip(0.4,(t,noise)=>0.17*Math.sin(Math.PI*t/0.4)**2*(Math.sin(TAU*t*(245-205*t))+0.8*noise)),
+  }
   const bark = clip(0.8,(t,noise)=>{
     const u = t%0.4
     if (u>0.23) return 0
@@ -123,7 +212,7 @@ function recordings(context:AudioContext) {
     const strike = Math.sin(angle*1.19)+0.6*Math.sin(angle*1.51)+Math.sin(angle*2.02)
     return 0.082*Math.min(1,t*220)*(body*Math.exp(-t*1.35)+strike*Math.exp(-t*3.1))
   })
-  return {air,rain,water,rail,song,bark,bell}
+  return {air,rain,water,rail,calls,insects,thunder,bark,bell}
 }
 
 function position(node:AudioListener|PannerNode,p:T.Vector3) {
@@ -162,23 +251,37 @@ function mixer(context:AudioContext,district:District):Mixer {
   }
   const wind = loop(samples.air,240), rain = loop(samples.rain,7500)
   const forest = loop(samples.air,4400,26), river = loop(samples.water,2300,35)
-  const trains = district.views.flatMap(({motor})=>motor ? [{motor,roll:loop(samples.rail,2900,48)}] : [])
+  const roof = loop(samples.rain,1300,18), canopy = loop(samples.rain,4200,13)
+  const insects = loop(samples.insects,6300,9)
+  const trains = district.views.flatMap(({motor})=>motor ? [{motor,roll:loop(samples.rail,2900,48),distance:0}] : [])
   const events = new Set<AudioBufferSourceNode>()
-  function play(buffer:AudioBuffer,at:T.Vector3,range:number,rate:number) {
+  const thunder = thunderClock(), bolt = new T.Vector3()
+  const ground = district.ground
+  const elevation = new Grid(ground.cols,ground.rows,ground.spacing).sample(district.surface)
+  let calling:Voice|undefined, animalPan:PannerNode|undefined
+  function play(buffer:AudioBuffer,at:T.Vector3,range:number,rate:number,delay=0) {
     const sound = new AudioBufferSourceNode(context,{buffer,playbackRate:rate})
     const pan = panner(range)
     position(pan,at)
     sound.connect(pan)
     events.add(sound)
-    sound.onended = () => { events.delete(sound); pan.disconnect() }
-    sound.start()
+    sound.onended = () => {
+      events.delete(sound)
+      if (pan===animalPan) { calling=undefined; animalPan=undefined }
+      pan.disconnect()
+    }
+    sound.start(context.currentTime+delay)
+    return pan
   }
   const {listener} = context
   const forward = new T.Vector3(), up = new T.Vector3()
-  let nextBird = 0.6, nextDog = 7, nextBell = 0
+  let nextCall = 0.6, nextDog = 7, nextBell = 0
+  const previousEye = new T.Vector3()
+  let previousTime = -Infinity
   let previousHours:number|undefined
+  let strikeMinute=-1, strikeRevision=-1
   let inside:boolean|undefined
-  function update(camera:T.Camera,anchor:T.Vector3,plan:boolean,indoors:boolean,state:WorldState,night:number,hours:number) {
+  function update(camera:T.Camera,anchor:T.Vector3,plan:boolean,indoors:boolean,state:WorldState,night:number,hours:number,voices:readonly Voice[]) {
     const eye = plan ? anchor : camera.position
     position(listener,eye)
     forward.set(0,0,-1).applyQuaternion(camera.quaternion)
@@ -191,29 +294,63 @@ function mixer(context:AudioContext,district:District):Mixer {
       master.gain.setTargetAtTime(indoors ? 0.31 : 0.85,now,0.09)
       walls.frequency.setTargetAtTime(indoors ? 780 : 16000,now,0.06)
     }
-    const {environment,weather,memory} = state
-    const site = cell(environment,eye.x,eye.z)
-    const breeze = clamp(environment.wind[site]/16)
-    const gust = 1+0.19*Math.sin(now*1.2)+0.11*Math.sin(now*2.7)
-    const wet = clamp(Math.sqrt(weather.rain/5))*clamp((environment.temperature[site]+1)/2)
-    const summer = clamp((state.daylight-8)/8)
-    const {trees,homes,flowing,river:channel} = around(eye,state)
-    wind((0.08+0.57*breeze)*gust)
-    rain(wet*0.31)
-    forest(trees.length ? (0.055+0.18*breeze)*(0.4+0.6*summer)*gust : 0,trees[0],0.5+breeze*0.6)
-    river(flowing ? 0.29+0.18*memory.flood : 0,channel,0.83+0.35*memory.flood)
-    for (const {motor,roll} of trains) {
-      const speed = motor.speed/20
-      roll(0.86*Math.sqrt(speed),motor.position,0.23+0.77*speed)
+    const dt=now-previousTime
+    const jump=previousHours!==undefined && (hours<previousHours || hours-previousHours>1)
+    const moved=previousEye.distanceToSquared(eye)>Math.max(4,dt*65)**2
+    if (jump || moved) {
+      for (const sound of events) sound.stop()
+      nextCall=now+0.4
     }
-    // Animal intervals use real seconds: they keep moving on a paused calendar.
-    if (now>=nextBird) {
-      const activity = (1-night)*(0.24+0.76*summer)*(1-0.8*wet)*(1-breeze)
-      if (trees.length && activity>0.04) {
-        const perch = trees[Math.floor(rng()*Math.min(12,trees.length))]
-        play(samples.song,perch,28,0.67+0.5*rng())
-        nextBird = now+(1.6+rng()*3)/Math.max(0.22,activity)
-      } else nextBird = now+1
+    previousTime=now; previousEye.copy(eye)
+    const {environment} = state
+    const site = cell(environment,eye.x,eye.z)
+    const detail = state.detail?.sample(eye.x,eye.z)
+    const windSpeed = detail?.wind ?? environment.wind[site]
+    const temperature = detail?.temperature ?? environment.temperature[site]
+    const precipitation = environment.rain[site]
+    const speedOfSound = soundSpeed(temperature)
+    const breeze = clamp(windSpeed/16)
+    const gust = 1+0.19*Math.sin(now*1.2)+0.11*Math.sin(now*2.7)
+    const wet = clamp(Math.sqrt(precipitation/5))*clamp((temperature+1)/2)
+    const summer = clamp((state.daylight-8)/8)
+    const {trees,homes,flowing,river:channel,grass,meadow} = around(eye,state)
+    wind((0.08+0.57*breeze)*gust)
+    rain(wet*0.26)
+    roof(homes.length ? wet*0.6 : 0,homes[0],0.7)
+    canopy(trees.length ? wet*(0.1+0.22*summer) : 0,trees[0],1.2)
+    forest(trees.length ? (0.055+0.18*breeze)*(0.4+0.6*summer)*gust : 0,trees[0],0.5+breeze*0.6)
+    const flow=flowing ? clamp(environment.flow[cell(environment,channel.x,channel.z)]/10) : 0
+    river(flowing ? 0.29+0.18*flow : 0,channel,0.83+0.35*flow)
+    const chirp=meadow ? insectActivity(state.day,temperature,windSpeed,precipitation,night) : 0
+    insects(chirp*0.53,grass,0.82+0.28*clamp((temperature-10)/20))
+    for (const train of trains) {
+      const {motor}=train
+      const speed=motor.speed/20
+      const distance=eye.distanceTo(motor.position)
+      const pitch=doppler(train.distance,distance,moved ? 0 : dt,speedOfSound)
+      train.roll(0.86*Math.sqrt(speed),motor.position,(0.23+0.77*speed)*pitch)
+      train.distance=distance
+    }
+    const minute=Math.floor(hours*60+1e-8)
+    if (minute!==strikeMinute || strikeRevision!==state.revision) {
+      strikeMinute=minute; strikeRevision=state.revision
+      const strike=lightning(hours,environment)
+      if (strike) {
+        bolt.set(strike.x,elevation(strike.x,strike.z),strike.z)
+        const delay=thunder(strike.id,now,eye.distanceTo(bolt),speedOfSound)
+        if (delay!==undefined) play(samples.thunder,bolt,360,0.94+rng()*0.1,delay)
+      }
+    }
+    // Real seconds: the animals still move when only the calendar is paused.
+    if (animalPan && calling && voices.includes(calling)) position(animalPan,calling.position)
+    if (now>=nextCall) {
+      const activity=(0.45+0.55*summer)*(1-0.8*wet)*(1-breeze)
+      const voice=activity>0.04 && caller(voices,eye,night,Math.floor(rng()*voices.length))
+      if (voice) {
+        calling=voice
+        animalPan=play(samples.calls[voice.kind],voice.position,29,0.9+0.2*rng())
+        nextCall=now+(voice.spread ? 2 : 3+rng()*4)/Math.max(0.25,activity)
+      } else nextCall=now+0.65
     }
     if (now>=nextDog) {
       if (homes.length) play(samples.bark,homes[Math.floor(rng()*homes.length)],34,0.81+rng()*0.32)
@@ -236,6 +373,7 @@ function mixer(context:AudioContext,district:District):Mixer {
   }
   function mute() {
     inside = undefined
+    previousTime = -Infinity
     master.gain.setTargetAtTime(0,context.currentTime,0.009)
     for (const sound of events) sound.stop(context.currentTime+0.08)
   }
@@ -296,9 +434,9 @@ export function soundscape(district:District,button:HTMLButtonElement,view:Liste
   document.addEventListener('visibilitychange',sync,{signal})
   window.addEventListener('pagehide',event=>{ if (!event.persisted) dispose() },{signal})
   import.meta.hot?.dispose(dispose)
-  return (camera:T.Camera,state:WorldState,night:number,hours:number) => {
+  return (camera:T.Camera,state:WorldState,night:number,hours:number,voices:readonly Voice[]) => {
     if (!enabled || document.hidden) return
     const inside = view.mode==='walk' && view.doors?.indoors===true
-    mix?.update(camera,view.target,view.mode==='plan',inside,state,night,hours)
+    mix?.update(camera,view.target,view.mode==='plan',inside,state,night,hours,voices)
   }
 }

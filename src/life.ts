@@ -37,7 +37,6 @@ export function life(scene:T.Scene, nav:Navigation, district:District) {
       revision = state.revision
       print = marks.count = 0
       onFoot = false
-      wind.set(weather.windX,weather.windZ).normalize()
     }
     if (weather.rain && !fall) fall = precipitation(scene)
     if (fall) fall(nav,seconds,night,state,wind)
@@ -45,8 +44,10 @@ export function life(scene:T.Scene, nav:Navigation, district:District) {
     const dx=p.x-last.x, dz=p.z-last.z, distance=Math.hypot(dx,dz)
     if (!walking || !onFoot || distance>3) last.copy(p)
     else if (distance>=STRIDE) {
-      const snow = environment.snow[cell(environment,p.x,p.z)]>0.008
-      if (snow || memory.wetness>0.2 || memory.mud>0.35) {
+      const k = cell(environment,p.x,p.z)
+      const snow = environment.snow[k]>0.008
+      const wet = state.detail?.sample(p.x,p.z)?.wetness ?? environment.wetness[k]
+      if (snow || wet>0.2 || memory.mud>0.35) {
         const side=print%2 ? 0.105 : -0.105
         color.setHex(snow ? 0x94a7ba : 0x655137)
         obj.rotation.set(0,Math.atan2(dx,dz),0)
@@ -81,7 +82,8 @@ export function life(scene:T.Scene, nav:Navigation, district:District) {
       if ((x-p.x)**2+(z-p.z)**2>155**2) continue
       const site = cell(environment,x,z)
       if (heating[index]<T.MathUtils.smoothstep(environment.temperature[site],-10,18)) continue
-      const speed = environment.wind[site]*gust(x,z,wind,seconds)
+      wind.set(environment.windX[site],environment.windZ[site]).normalize()
+      const speed = (state.detail?.sample(x,z)?.wind ?? environment.wind[site])*gust(x,z,wind,seconds)
       for (let i=0;i<PUFFS;i++) {
         const t = (seconds/6+i/PUFFS+Math.abs(x*0.17))%1
         const size = (0.18+t*0.92)*Math.min(1,(1-t)*4)
@@ -119,10 +121,10 @@ function precipitation(scene:T.Scene) {
     const site = cell(environment,p.x,p.z)
     const snow = T.MathUtils.clamp((1-environment.temperature[site])/2,0,1)
     const intensity = Math.min(1,Math.sqrt(weather.rain*(1+2*snow)/5))
-    drops.count = Math.ceil(count*intensity)
+    const candidates = Math.ceil(count*intensity)
+    drops.count = 0
     drops.material.opacity = (0.38+snow*0.42)*(1-0.58*night)
     drops.material.color.setHex(snow>0.5 ? 0xf6fbff : 0xb9daf8)
-    const speed = environment.wind[site]
     const dt = Math.min(0.15,seconds-previous)
     previous = seconds
     const width = nav.mode==='walk' ? 36 : Math.max(36,nav.distance*2)
@@ -130,11 +132,14 @@ function precipitation(scene:T.Scene) {
     const scale = width/36
     const dx = (p.x-last.x)/width, dy = (p.y-last.y)/height, dz = (p.z-last.z)/width
     last.copy(p)
-    for (let i=0;i<drops.count;i++) {
+    for (let i=0;i<candidates;i++) {
       const k = i*4, phase = seeds[k+3]
-      const flake = phase<snow
       const x = seeds[k], y = seeds[k+1], z = seeds[k+2]
-      const breeze = speed*gust(p.x+(x-0.5)*width,p.z+(z-0.5)*width,wind,seconds)
+      const east=p.x+(x-0.5)*width, south=p.z+(z-0.5)*width
+      const local=cell(environment,east,south)
+      const flake=phase<(1-environment.temperature[local])/2
+      wind.set(environment.windX[local],environment.windZ[local]).normalize()
+      const breeze = environment.wind[local]*gust(east,south,wind,seconds)
       const drift = breeze*(flake ? 0.74 : 0.42)
       const flutter = flake ? Math.sin(seconds*2.7+i)*0.7 : 0
       const vx = wind.x*drift-flutter, vz = wind.y*drift+flutter
@@ -143,6 +148,9 @@ function precipitation(scene:T.Scene) {
       seeds[k] = u-Math.floor(u)
       seeds[k+1] = v-Math.floor(v)
       seeds[k+2] = w-Math.floor(w)
+      // Integrate all candidates, including the dry side, so the first
+      // drops crossing a front keep their world positions and velocities.
+      if (environment.rain[local]*candidates<=i*weather.rain) continue
       const radius = scale*(flake ? 0.039 : 0.012)*(0.7+phase*0.6)
       matrix.makeScale(radius,flake ? radius : fall*0.029*scale,radius)
       if (!flake) {
@@ -151,7 +159,7 @@ function precipitation(scene:T.Scene) {
         matrix.elements[6] = -vz*0.029*scale
       }
       matrix.setPosition(p.x+(seeds[k]-0.5)*width,p.y+seeds[k+1]*height-4,p.z+(seeds[k+2]-0.5)*width)
-      drops.setMatrixAt(i,matrix)
+      drops.setMatrixAt(drops.count++,matrix)
     }
     drops.instanceMatrix.needsUpdate = true
   }

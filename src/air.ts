@@ -6,7 +6,7 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import type { District } from './generate'
 import { Grid, Zone } from './land/grid'
 import type { Sunlight } from './light'
-import type { WorldState } from './simulation/contracts'
+import { cell, type WorldState } from './simulation/contracts'
 import { random } from './world'
 
 // GTAO is evaluated from scene depth at half resolution. Geometry is still
@@ -75,7 +75,9 @@ export function atmosphere(scene: T.Scene, district: District) {
   const matrix=new T.Matrix4()
   const mistDusk = new T.Color(0xf3d9b8), mistNight = new T.Color(0x6885aa)
   return (eye:T.Vector3, center:T.Vector3, light:Sunlight, state:WorldState) => {
-    const {cloud,fog,humidity,windX,windZ} = state.weather
+    const {fog,humidity} = state.weather
+    const grid=state.environment, site=cell(grid,center.x,center.z)
+    const cloud=grid.cloud[site], windX=grid.windX[site], windZ=grid.windZ[site]
     const {dusk,dark} = light
     shafts.material.opacity = (0.067*(1-dusk-dark)+0.15*dusk)*(1-cloud*cloud)*(1-fog)
     shafts.count = 0

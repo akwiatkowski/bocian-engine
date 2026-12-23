@@ -2,7 +2,8 @@ import type { Vector3 } from 'three'
 import { Batch, type Ground, type Tile, type Vec } from './batch'
 import type { Style } from './options'
 import { Grid } from './land/grid'
-import type { FieldSite, TreeSite } from './simulation/contracts'
+import type { FieldSite, Location, TreeSite } from './simulation/contracts'
+import { siteLocation } from './simulation/models'
 import { fieldsFor } from './simulation/plants'
 import { buildBuildings } from './buildings'
 import { buildDiscoveries } from './discoveries'
@@ -163,9 +164,12 @@ export function generate(world: World, style: Style) {
     fields, fieldIds, zones, trees:b.trees, shore:land.shore, level:land.level, lake:land.lake, clearance:new Float32Array(landing.length),
     lights:b.derelict ? [] : lights, chimneys:b.derelict ? [] : b.chimneys,
     soundSites:b.soundSites,
+    location:siteLocation(world.lat,world.lon,world.utcOffset), derelict:b.derelict,
     surface:land.heights, routes:land.routes, views:viewpoints(world,land) }
 }
 export interface District {
+  location: Location
+  derelict: boolean
   entrances: Entrance[]
   sites: {name:string; x:number; z:number}[]
   fields: FieldSite[]

@@ -14,6 +14,9 @@ export interface Building {
 }
 export interface World {
   name: string
+  lat?: number
+  lon?: number
+  utcOffset?: number
   sizeMeters: number
   backdrop?: { cols: number; rows: number; heights: number[]; resolution: number; halfExtent: number }
   terrain: { cols: number; rows: number; resolution: number; heights: number[] }

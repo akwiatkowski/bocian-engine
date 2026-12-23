@@ -2,15 +2,17 @@ import * as T from 'three/webgpu'
 import type { District } from './generate'
 import { Zone } from './land/grid'
 import type { Navigation } from './navigation'
-import { cell, type TreeSite, type Weather, type WorldState } from './simulation/contracts'
+import { historyView, measurement, scalarLabels } from './historyView'
+import { cell, type Environment, type TreeSite, type Weather, type WorldState } from './simulation/contracts'
+import type { Simulation } from './simulation/engine'
+import type { Scalar } from './simulation/history'
+import { GRASS_COVER, siteGrowth, successionStage, treeAge } from './simulation/succession'
 
 const layers = {
-  temperature:'Temperature', soil:'Soil moisture', groundwater:'Groundwater', drought:'Drought stress',
-  snow:'Snow depth', ice:'Lake ice', wind:'Wind speed', flood:'Flood',
+  ...scalarLabels,
   stages:'Growth stages', crops:'Crops', trees:'Tree species',
 }
 type Layer = keyof typeof layers
-type Scalar = Exclude<Layer,'stages'|'crops'|'trees'>
 const scales:Record<Scalar,string[]> = {
   temperature:['#43499c','#64bcdf','#fbefb2','#eb9053','#ad3644'],
   soil:['#a35b36','#ead89a','#73c6ad','#2453a2'],
@@ -20,8 +22,15 @@ const scales:Record<Scalar,string[]> = {
   ice:['#16355e','#2ec2de','#e9ffff'],
   wind:['#392b70','#307db3','#46c494','#ffe764'],
   flood:['#55503a','#9db99b','#2dbeea','#223897'],
+  rain:['#213d46','#719cc2','#6ee6ff','#fac0ff'],
+  wetness:['#945939','#dec983','#68b8a2','#23678c'],
+  flow:['#1b3932','#51acbf','#8ee0ff','#e1fff9'],
+  ponding:['#514939','#819f91','#43d4d7','#3857aa'],
+  waterLevel:['#ae7646','#fae6ac','#35b2bd','#153d88'],
+  succession:['#d9b677','#b9ce7a','#57a778','#114b47'],
 }
 const colors:Record<string,string> = {
+  rewilded:'#59865b',
   birch:'#c7ef74', oak:'#de8546', fruit:'#ffb2da', alder:'#5fcfc1', pine:'#79a1ff', spruce:'#b38de5',
   wheat:'#efc066', maize:'#8dc653', rapeseed:'#f9fa61', potato:'#c58994', meadow:'#55c5b5',
   dormant:'#a29387', evergreen:'#34958b', 'new shoots':'#c6f971', flowering:'#ffb1e3', fruiting:'#ed724b',
@@ -34,7 +43,7 @@ export function percent(fraction:number) {
   return `${Math.round(fraction*100)}%`
 }
 
-export function windDirection({windX,windZ}:Weather) {
+export function windDirection({windX,windZ}:Pick<Weather,'windX'|'windZ'>) {
   const heading = Math.round(Math.atan2(windX,-windZ)*4/Math.PI)
   return `to ${['N','NE','E','SE','S','SW','W','NW'][(heading+8)%8]}`
 }
@@ -54,16 +63,6 @@ export function readings(selector:string) {
       }
       if (row.textContent!==values[label]) row.textContent = values[label]
     }
-  }
-}
-
-function measurement(layer:Scalar, value:number) {
-  switch (layer) {
-    case 'temperature': return `${value.toFixed(1)} °C`
-    case 'soil': return `${value.toFixed(3)} m³/m³`
-    case 'snow': case 'ice': return `${(100*value).toFixed(1)} cm`
-    case 'wind': return `${value.toFixed(1)} m/s`
-    default: return percent(value)
   }
 }
 
@@ -132,15 +131,15 @@ function pickScene(nav:Navigation,district:District,camera:T.Camera,pointer:T.Ve
   return hit
 }
 
-function drawWind(context:CanvasRenderingContext2D,weather:Weather) {
-  const angle = Math.atan2(weather.windZ,weather.windX)
+function drawWind(context:CanvasRenderingContext2D,grid:Environment,west:number,north:number,metres:number) {
   context.lineWidth = 3
   context.strokeStyle = '#122a28'
   context.fillStyle = '#fffbed'
   for (let x=52;x<context.canvas.width;x+=105) for (let y=52;y<context.canvas.height;y+=105) {
     context.save()
     context.translate(x,y)
-    context.rotate(angle)
+    const i = cell(grid,west+x*metres,north+y*metres)
+    context.rotate(Math.atan2(grid.windZ[i],grid.windX[i]))
     context.beginPath()
     context.moveTo(12,0)
     context.lineTo(-8,-7)
@@ -153,7 +152,7 @@ function drawWind(context:CanvasRenderingContext2D,weather:Weather) {
   }
 }
 
-export function inspector(nav:Navigation,district:District,panel:HTMLElement) {
+export function inspector(nav:Navigation,district:District,panel:HTMLElement,engine:Simulation) {
   const scene = document.querySelector<HTMLCanvasElement>('body > canvas')!
   const map = document.querySelector<HTMLCanvasElement>('#map')!
   const layer = document.querySelector<HTMLSelectElement>('#layer')!
@@ -164,6 +163,12 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement) {
   const site = document.querySelector('#site')!
   const plant = document.querySelector('#plant')!
   const localValues = readings('#local-values')
+  const history = historyView(engine,site)
+  const detail = document.createElement('p')
+  detail.id = 'fine-climate'
+  detail.hidden = true
+  plant.after(detail)
+  let lastDetail = -Infinity
   for (const [key,label] of Object.entries(layers)) layer.add(new Option(label,key))
   const context = map.getContext('2d',{willReadFrequently:true})!
   const palettes = new Map<Scalar,Uint8ClampedArray>()
@@ -172,7 +177,7 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement) {
   let span = size, west = -size/2, north = -size/2
   let image:ImageData
   let camera:T.Camera
-  let revision = -1, lastDraw = 0
+  let revision = -1, lastDraw = 0, lastMinute = -1
   let x = nav.target.x, z = nav.target.z, tree = -1
   let changed = true, moved = true
 
@@ -245,13 +250,15 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement) {
     const {environment} = state
     const categories = new Set<string>()
     const fieldColors:number[] = []
+    const fieldLabels:string[] = []
+    const rewilded = parseInt(colors.rewilded.slice(1),16)
     let gradient:Uint8ClampedArray | undefined
     let min = Infinity, max = -Infinity
     legend.replaceChildren()
     if (key==='crops' || key==='stages') {
       for (const field of fields) {
         const label = key==='crops' ? field.crop : state.plants.growth(field.crop,state,field.offsetDays).stage
-        categories.add(label)
+        fieldLabels.push(label)
         fieldColors.push(parseInt(colors[label].slice(1),16))
       }
     } else if (key!=='trees') {
@@ -299,7 +306,12 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement) {
           if (flags & Zone.Water) color = 0x326079
           if (flags & Zone.Building) color = 0x837974
           if (road) color = 0x989d90
-          if (fieldIds[i] && fieldColors.length) color = fieldColors[fieldIds[i]-1]
+          if (fieldIds[i] && fieldColors.length) {
+            const id = fieldIds[i]-1
+            const retired = environment.succession[cell(environment,east,south)]>=GRASS_COVER
+            color = retired ? rewilded : fieldColors[id]
+            categories.add(retired ? 'rewilded' : fieldLabels[id])
+          }
           pixels[p] = color>>16
           pixels[p+1] = color>>8 & 255
           pixels[p+2] = color & 255
@@ -307,7 +319,7 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement) {
       }
     }
     context.putImageData(image,0,0)
-    if (key==='wind') drawWind(context,state.weather)
+    if (key==='wind') drawWind(context,environment,west,north,metres)
     if (key==='trees' || key==='stages') {
       for (const site of trees) {
         const u = (site.x-west)/metres, v = (site.z-north)/metres
@@ -339,19 +351,25 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement) {
     const specimen = tree>=0 ? trees[tree] : fields[field-1]
     const key = layer.value as Layer
     const ice = district.lake[i] ? measurement('ice',grid.ice[local]) : 'Not a lake'
-    const wind = `${measurement('wind',grid.wind[local])} ${windDirection(state.weather)}`
+    const wind = `${measurement('wind',grid.wind[local])} ${windDirection({windX:grid.windX[local],windZ:grid.windZ[local]})}`
+    const succession = `${successionStage(grid.succession[local])} · ${percent(grid.succession[local])}`
+    const water = !!(zones[i] & Zone.Water)
+    let name = water ? 'Water' : 'Site'
     site.textContent = `${zoneName(zones[i])} · ${Math.abs(Math.round(x))} m ${x<0?'W':'E'} · ${Math.abs(Math.round(z))} m ${z<0?'N':'S'}`
     plant.replaceChildren()
     const title = document.createElement('strong')
     if (specimen) {
       const isTree = 'species' in specimen
       const kind = isTree ? specimen.species : specimen.crop
-      const growth = state.plants.growth(kind,state,specimen.offsetDays)
+      const growth = siteGrowth(specimen,state,local)
       const id = isTree ? `Tree ${tree+1}` : `Field ${field}`
-      title.textContent = `${id} · ${kind} · ${growth.stage}`
+      const retired = !isTree && grid.succession[local]>=GRASS_COVER
+      name = `${id} · ${kind}`
+      title.textContent = retired ? `${id} · former ${kind} · ${growth.stage}` : `${name} · ${growth.stage}`
       const detail = document.createElement('p')
       const height = isTree && specimen.height ? `${specimen.height.toFixed(1)} m tall` : `${percent(growth.height)} of mature height`
-      detail.textContent = `${height} · cover ${percent(growth.density)} · bloom ${percent(growth.bloom)} · fruit ${percent(growth.fruit)} · timing ${specimen.offsetDays>0?'+':''}${specimen.offsetDays} d`
+      const age = isTree ? `Est. ${measurement('age',treeAge(specimen,state.hours))} · ` : ''
+      detail.textContent = `${age}${height} · cover ${percent(growth.density)} · bloom ${percent(growth.bloom)} · fruit ${percent(growth.fruit)} · timing ${specimen.offsetDays>0?'+':''}${specimen.offsetDays} d`
       plant.append(title,detail)
     }
     if (key==='trees' || key==='crops' || key==='stages') {
@@ -362,23 +380,42 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement) {
       let value = measurement(key,grid[key][local])
       if (key==='ice') value = ice
       if (key==='wind') value = wind
+      if (key==='succession') value = succession
       reading.textContent = `${layers[key]} · ${value}`
       site.append(reading)
     }
+    if (moved) history.select({x,z,water,lake:!!district.lake[i],specimen},name)
     localValues({
       'Temperature': measurement('temperature',grid.temperature[local]), 'Soil moisture': measurement('soil',grid.soil[local]),
       'Groundwater': percent(grid.groundwater[local]), 'Drought stress': percent(grid.drought[local]),
       'Snow depth': measurement('snow',grid.snow[local]), 'Lake ice': ice,
       'Wind': wind, 'Flood': percent(grid.flood[local]),
+      'Precipitation': measurement('rain',grid.rain[local]), 'Surface wetness': percent(grid.wetness[local]),
+      'Routed flow': measurement('flow',grid.flow[local]), 'Ponding': measurement('ponding',grid.ponding[local]),
+      'Water level vs survey': measurement('waterLevel',grid.waterLevel[local]), 'Succession': succession,
     })
   }
 
   return (view:T.Camera,state:WorldState) => {
     camera = view
-    if (!changed && !moved && revision===state.revision) return
+    if (!moved) history.step()
     const now = performance.now()
-    if (changed || (revision!==state.revision && now-lastDraw>=250)) {
-      if (changed || (layer.value!=='trees' && layer.value!=='crops')) draw(state)
+    // The observer can enter or leave the fine patch while time is paused.
+    if (moved || now-lastDetail>=250) {
+      lastDetail = now
+      const fine = state.detail?.sample(x,z)
+      detail.hidden = !fine
+      if (fine) {
+        const text = `2 m detail · ${measurement('temperature',fine.temperature)} · wind ${measurement('wind',fine.wind)} · soil ${measurement('soil',fine.soil)} · wetness ${percent(fine.wetness)}`
+        if (detail.textContent!==text) detail.textContent = text
+      }
+    }
+    const minute=Math.floor(engine.hours*60)
+    if (!changed && !moved && revision===state.revision && minute===lastMinute) return
+    if (changed || now-lastDraw>=250) {
+      if (changed || layer.value==='rain' || layer.value==='wind' ||
+        (revision!==state.revision && layer.value!=='trees')) draw(state)
+      lastMinute=minute
       changed = false
       lastDraw = now
       revision = state.revision

@@ -2,14 +2,17 @@ import { clamp } from '../land/grid'
 import type { Season } from '../options'
 import type { Geography, Memory, Scenario, WorldState } from './contracts'
 import { environmentGrid } from './environment'
-import { DAY, YEAR, SCENARIO_HOURS, type Models, daylight, dayOfYear } from './models'
+import { DAY, YEAR, SCENARIO_HOURS, type Models, dayOfYear, siteLocation } from './models'
+import { LAST_HOUR } from './calendar'
+import { astronomy } from './astronomy'
+import { fronts, STORM_HISTORY } from './fronts'
+import { SiteDetail } from './detail'
 import { simplified } from './simplified'
 
 // Art direction: blossom, standing grain, leaf colour and settled snow.
 export const SEASON_DAY:Record<Season,number> = {spring:117, summer:195, autumn:283, winter:15}
 const START = -60*DAY // warm up from November so Jan 1 inherits a winter
-const CHECKPOINT = 14*DAY // replay at most a fortnight between visited dates
-const LIMIT = 100*YEAR-1 // calendar range exposed by the viewer
+const CHECKPOINT = 14*DAY // replay at most a fortnight plus the local storm window
 const DEFAULT_SEED = 2026 // first year in the viewer, independent of geometry RNG
 export interface Episode { start:number; scenario:Scenario }
 
@@ -19,46 +22,85 @@ function initialMemory():Memory {
     ice:0,damage:0,waterLevel:0,flood:0,mud:0,puddles:0}
 }
 
-// Time is independent of rendering and train motion. Only the small integrated
-// reservoirs are checkpointed. Local rasters are a projection, never history.
+// Render caches may see a sequence of live and lab states. Revision numbers
+// identify publications, not simulated time, and are never inputs to a solver.
+let revision = 0
+
 export class Simulation {
   private models:Models
   private readonly grid
+  private readonly location
+  private readonly bands
+  private readonly detail
+  private drain
+  private grow
   private readonly events:Episode[] = []
-  private readonly checkpoints = new Map<number,Memory>()
+  private checkpoints = new Map<number,Memory>()
   private memory = initialMemory()
   private hour = START
   private cursor = 0
   private snapshot!:WorldState
   private fogOverride:number|null = null
+  private abandonment:number|null = null
+  private generation = 0
   speed = 0 // simulated hours per real second; zero pauses the calendar
 
-  constructor(geography:Geography, hours = 0, private readonly seed = DEFAULT_SEED,
+  constructor(private readonly geography:Geography, hours = 0, private readonly seed = DEFAULT_SEED,
               models:Partial<Models> = {}, timeline:readonly Episode[] = []) {
+    this.location = geography.location ?? siteLocation()
     this.grid = environmentGrid(geography)
+    this.detail = new SiteDetail(geography,this.grid)
+    this.bands = fronts(this.grid,seed)
     this.models = {...simplified,...models}
+    this.drain = this.models.drainage(geography,this.grid)
+    this.grow = this.models.succession(geography,this.grid)
     for (const {start,scenario} of timeline) {
-      if (Number.isInteger(start) && start >= START && start <= LIMIT && Object.hasOwn(SCENARIO_HOURS,scenario)
+      if (Number.isInteger(start) && start >= START && start <= LAST_HOUR && Object.hasOwn(SCENARIO_HOURS,scenario)
         && start > (this.events.at(-1)?.start ?? -Infinity)) this.events.push({start,scenario})
     }
     this.seek(hours)
   }
 
   get state() { return this.snapshot }
-  // Fractional hours for the sky and clock. Weather and terrain still update hourly.
   get hours() { return this.cursor }
   get timeline():readonly Readonly<Episode>[] { return this.events }
   get fog() { return this.fogOverride }
+  get historyRevision() { return this.generation }
+
+  // Checkpoints are immutable reservoir values. The branch has its own
+  // mutable grid, event list and cache index, and never moves the live clock.
+  fork() {
+    const branch = new Simulation(this.geography,0,this.seed,this.models,this.events)
+    branch.checkpoints = new Map(this.checkpoints)
+    branch.abandonment = this.abandonment
+    branch.fogOverride = this.fogOverride
+    branch.cursor = this.cursor
+    branch.advanceTo(this.hour,true)
+    return branch
+  }
+
+  focus(x:number,z:number,near:boolean) {
+    return this.detail.focus(x,z,near)
+  }
+
+  setRewildSince(hours:number|null) {
+    if (hours!==null && (!Number.isFinite(hours) || hours<0 || hours>LAST_HOUR)) throw new RangeError('Outside the simulation calendar')
+    this.abandonment = hours===null ? null : Math.floor(hours)
+    this.generation++
+    this.publish()
+  }
 
   setFog(fog:number|null) {
     this.fogOverride = fog === null ? null : clamp(fog)
     this.publish()
   }
 
-  // Model changes replay all forcing. Never pass a simplified solver's
-  // intermediate reservoir values to a replacement with different physics.
+  // Never transfer a simplified solver's intermediate reservoir values to a
+  // replacement with different physics. Only the inputs and timeline survive.
   setModels(models:Partial<Models>) {
     this.models = {...simplified,...models}
+    this.drain = this.models.drainage(this.geography,this.grid)
+    this.grow = this.models.succession(this.geography,this.grid)
     this.replayFrom(START)
   }
 
@@ -69,15 +111,21 @@ export class Simulation {
 
   seek(hours:number) {
     if (!Number.isFinite(hours)) throw new RangeError('Expected finite simulation hours')
-    this.cursor = Math.max(0,Math.min(LIMIT,hours))
-    this.advanceTo(Math.floor(this.cursor),false)
+    const previous = Math.floor(this.cursor*60)
+    this.cursor = Math.max(0,Math.min(LAST_HOUR,hours))
+    const target = Math.floor(this.cursor)
+    if (target!==this.hour) this.advanceTo(target,false)
+    else if (previous!==Math.floor(this.cursor*60)) {
+      // Moving air does not trigger a terrain, ice or navigation rebuild.
+      this.bands.current(Math.floor(this.cursor*60)/60,this.state.weather,this.state.scenario)
+      this.detail.refresh()
+    }
   }
 
   private advanceTo(target:number, replay:boolean) {
-    if (!replay && target === this.hour) return
-    // Prefer a previously visited checkpoint for large jumps in either direction.
+    // Leave enough history to refill the short-lived spatial forcing ring.
     if (replay || target<this.hour || target-this.hour>CHECKPOINT) {
-      let at = Math.floor(target/CHECKPOINT)*CHECKPOINT
+      let at = Math.floor((target-STORM_HISTORY)/CHECKPOINT)*CHECKPOINT
       while (at >= START && !this.checkpoints.has(at)) at -= CHECKPOINT
       if (replay || at > this.hour || target < this.hour) {
         this.hour = Math.max(START,at)
@@ -88,9 +136,12 @@ export class Simulation {
     let index = this.events.findLastIndex(event=>event.start<=this.hour)
     while (this.hour < target) {
       if (this.events[index+1]?.start === this.hour) index++
-      const forcing = weather(this.hour,this.seed,this.events[index]?.scenario ?? 'natural')
+      const scenario = this.events[index]?.scenario ?? 'natural'
+      const forcing = weather(this.hour,this.seed,scenario,this.location)
       const liquid = cryosphere(this.memory,forcing)
-      hydrology(this.memory,soil(this.memory,forcing,liquid))
+      const runoff = soil(this.memory,forcing,liquid)
+      if (this.hour>=target-STORM_HISTORY) this.bands.record(this.hour,scenario,forcing,liquid,runoff)
+      hydrology(this.memory,runoff)
       this.hour++
       if (this.hour%YEAR===0) this.memory.heat = 0
       if (this.hour%CHECKPOINT===0) this.checkpoints.set(this.hour,{...this.memory})
@@ -116,17 +167,27 @@ export class Simulation {
 
   private replayFrom(start:number) {
     for (const at of this.checkpoints.keys()) if (at>start) this.checkpoints.delete(at)
-    // Force a fresh projection even for a change exactly at the cursor.
+    this.generation++
     this.advanceTo(Math.floor(this.cursor),true)
   }
 
   private publish() {
     const day = dayOfYear(this.hour)
     const scenario = this.events.findLast(event=>event.start<=this.hour)?.scenario ?? 'natural'
-    const weather = this.models.weather(this.hour,this.seed,scenario)
+    const weather = this.models.weather(this.hour,this.seed,scenario,this.location)
     if (this.fogOverride!==null) weather.fog = this.fogOverride
     this.models.local(this.grid,weather,this.memory)
-    this.snapshot = {hours:this.hour,day,daylight:daylight(day),revision:(this.snapshot?.revision ?? 0)+1,
+    this.bands.history(this.hour,this.memory)
+    // Route the hourly pulse at its boundary on playback AND direct seek.
+    // Fractional cloud motion must not change a frozen hydrology tick.
+    this.bands.current(this.hour,weather,scenario)
+    this.drain(this.grid,weather,this.memory)
+    this.grow(this.grid,this.hour,this.abandonment)
+    const minute = Math.floor(this.cursor*60)/60
+    if (minute!==this.hour) this.bands.current(minute,weather,scenario)
+    this.detail.refresh()
+    this.snapshot = {hours:this.hour,day,daylight:astronomy(this.hour,this.location).daylight,revision:++revision,
+      location:this.location, rewildSince:this.abandonment, detail:this.detail,
       weather, memory:{...this.memory}, environment:this.grid, scenario, plants:this.models.vegetation}
   }
 }

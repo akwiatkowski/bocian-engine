@@ -7,19 +7,9 @@ import type { Scenario } from './simulation/contracts'
 import { SEASON_DAY, type Simulation } from './simulation/engine'
 import { DAY, YEAR, SCENARIO_HOURS } from './simulation/models'
 
-const FIRST_YEAR = 2026
-const LAST_HOUR = 100*YEAR-1
-const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
-
-// Always look up the month in the same non-leap year, without local DST shifts.
-function calendar(hours:number) {
-  const year = FIRST_YEAR + Math.floor(hours/YEAR)
-  const day = Math.floor(hours%YEAR/DAY)
-  const date = new Date(Date.UTC(FIRST_YEAR,0,day+1))
-  const iso = year + date.toISOString().slice(4,10)
-  const label = `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${year}`
-  return {day,iso,label}
-}
+import { FIRST_YEAR, LAST_HOUR, calendar } from './simulation/calendar'
+import { astronomy } from './simulation/astronomy'
+import { cell } from './simulation/contracts'
 
 function clockLabel(minutes:number) {
   return `${String(Math.floor(minutes/60)).padStart(2,'0')}:${String(minutes%60).padStart(2,'0')}`
@@ -69,7 +59,26 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
   const reset = document.querySelector<HTMLButtonElement>('#reset-weather')!
   const weatherValues = readings('#weather-values')
   const memoryValues = readings('#memory-values')
-  const updateMap = inspector(nav,district,atlas)
+  const observerValues = readings('#observer-values')
+  const updateMap = inspector(nav,district,atlas,engine)
+  const moon = document.querySelector('#moon')!
+  const lunarPhase = document.querySelector('#lunar-phase')!
+  const {latitude,longitude,utcOffset} = engine.state.location
+  document.querySelector('#meridian')!.textContent =
+    `${latitude.toFixed(2)}°, ${longitude.toFixed(2)}° · UTC${utcOffset>=0 ? '+' : ''}${utcOffset}`
+  const rewild = document.querySelector<HTMLButtonElement>('#rewild')!
+  const note = document.querySelector('#succession-note')!
+  const originalNote = note.textContent
+  const years = document.querySelector<HTMLElement>('#years')!
+  const intervals = years.querySelectorAll<HTMLButtonElement>('button')
+  rewild.onclick = () => {
+    engine.speed = 0
+    engine.setRewildSince(engine.state.rewildSince===null ? engine.state.hours : null)
+  }
+  for (const button of intervals) button.onclick = () => {
+    engine.speed = 0
+    engine.seek(engine.state.rewildSince!+Number(button.dataset.years)*YEAR)
+  }
   look.value = style
   const playback = sessionStorage.getItem('bocian-playback')
   if (playback) {
@@ -84,6 +93,8 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
     query.set('style',look.value)
     query.set('hours',String(engine.hours))
     query.set('weather',engine.state.scenario)
+    if (engine.state.rewildSince===null) query.delete('rewild')
+    else query.set('rewild',String(engine.state.rewildSince))
     query.set('light',String(lighting()))
     if (engine.fog === null) query.delete('fog')
     else query.set('fog',String(engine.fog))
@@ -174,7 +185,7 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
     }
   })
 
-  let lastSpeed = -1, lastMinute = -1
+  let lastSpeed = -1, lastMinute = -1, lastSite = -1
   let today = calendar(engine.hours)
   return (camera:T.Camera) => {
     const {state} = engine
@@ -192,6 +203,17 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
     const {day,iso,label} = today
     // Round away sub-microsecond error when converting a picked minute to hours and back.
     const minute = Math.floor(engine.hours*60+1e-8)
+    const env=state.environment, {x,z}=nav.target
+    const k=cell(env,x,z)
+    if (minute!==lastMinute || lastSite!==k || revision!==state.revision) {
+      lastSite=k
+      conditions.textContent = `${state.scenario[0].toUpperCase()+state.scenario.slice(1)} · ${env.temperature[k].toFixed(1)} °C`
+      if (!timeline.hidden) observerValues({
+        'Rain / snow here':`${env.rain[k].toFixed(2)} mm/h`,
+        'Wind here':`${env.wind[k].toFixed(1)} m/s ${windDirection({windX:env.windX[k],windZ:env.windZ[k]})}`,
+        'Local cloud cover':percent(env.cloud[k]),
+      })
+    }
     if (minute!==lastMinute) {
       lastMinute = minute
       const time = clockLabel(minute%(DAY*60))
@@ -205,11 +227,22 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
     const month = Number(iso.slice(5,7))
     season.value = seasonFor(month)
     play.disabled = hours===LAST_HOUR
-    sunrise.textContent = clockLabel(Math.round((DAY-state.daylight)*30))
-    sunset.textContent = clockLabel(Math.round((DAY+state.daylight)*30))
-    scenario.value = state.scenario
-    conditions.textContent = `${scenario.selectedOptions[0].text} · ${weather.temperature.toFixed(1)} °C`
     if (timeline.hidden) return
+    const sky=astronomy(engine.hours,state.location)
+    sunrise.textContent = sky.sunrise===null ? (sky.daylight ? 'Polar day' : 'Polar night') : clockLabel(Math.round(sky.sunrise*60)%(DAY*60))
+    sunset.textContent = sky.sunset===null ? '—' : clockLabel(Math.round(sky.sunset*60)%(DAY*60))
+    const waxing=sky.moonPhase<0.5
+    moon.textContent=`Moon ${percent(sky.moonIllumination)}`
+    // Project the terminator onto a disk of radius 9 in the 20-unit viewBox.
+    const curve=2*sky.moonIllumination-1
+    lunarPhase.setAttribute('d',`M10 1 A9 9 0 0 ${+waxing} 10 19 A${9*Math.abs(curve)} 9 0 0 ${+(waxing===(curve>0))} 10 1Z`)
+    const start=state.rewildSince
+    years.hidden=start===null
+    rewild.setAttribute('aria-pressed',String(start!==null))
+    rewild.textContent=start===null ? 'Rewild land' : 'Restore farming'
+    note.textContent=start===null ? originalNote : `Abandoned ${calendar(start).label}. Jump to years since abandonment:`
+    if (start!==null) for (const button of intervals) button.disabled=start+Number(button.dataset.years)*YEAR>LAST_HOUR
+    scenario.value = state.scenario
     if (document.activeElement!==date) date.value = iso
     track.valueAsNumber = day
     track.setAttribute('aria-valuetext',label)

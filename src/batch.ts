@@ -8,7 +8,7 @@ export const TILE = 48
 export type Level = 0 | 1 | 2 | 3 | 4
 export type Canopy = 'leaves' | 'needles' | 'spruce'
 export type TreePart = Canopy | 'limb' | 'bud'
-export type Shape = 'box' | 'blob' | 'cone' | 'window' | 'lamp' | 'pool' | 'face' | 'water' | 'pavement' | TreePart
+export type Shape = 'box' | 'blob' | 'cone' | 'window' | 'lamp' | 'pool' | 'face' | 'pavement' | TreePart
   | 'garden' | 'pumpkin' | 'track' | 'rut'
 export interface Crown { id: number; fork: Vec }
 export enum Cover { Grass, Sedge, Reed, Flower, Fern, Lily, WaterFlower, Moss, Mushroom, Litter }
@@ -164,7 +164,7 @@ export class Batch {
     this.instance('pool', x, y + 0.11, z, radius, 1, radius, 0xffb358)
   }
 
-  private triangle(shape: 'face' | 'water' | 'pavement', a: Vec, b: Vec, c: Vec, color: number) {
+  private triangle(shape: 'face' | 'pavement', a: Vec, b: Vec, c: Vec, color: number) {
     const bucket = this.bucket((a[0]+b[0]+c[0])/3, (a[2]+b[2]+c[2])/3)
     const buf = bucket.parts[shape] ??= new Buffer()
     const n = buf.reserve(10)
@@ -177,7 +177,6 @@ export class Batch {
     this.tri(a, b, c, color)
     this.tri(a, c, d, color)
   }
-  water(a: Vec, b: Vec, c: Vec, color: number) { this.triangle('water', a, b, c, color) }
 
   pavement(a: Vec, b: Vec, c: Vec, d: Vec, color: number) {
     this.triangle('pavement',a,b,c,color)

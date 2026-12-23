@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import type { District } from '../generate'
-import { FLOOD_BAND } from '../seasons'
+import { FLOOD_BAND, POND_DEPTH } from '../seasons'
 import { cell, type WorldState } from '../simulation/contracts'
 import { clamp, Zone } from './grid'
 import { PAVING } from './transport'
@@ -13,7 +13,7 @@ const DRY = new T.Color(0x161616), WET = new T.Color(0xacbdcf)
 // The existing pavement batch is a triangle soup. Its palette identifies each
 // finish, so a tile still needs only one material and one draw call.
 export function roadSurfaces(scene:T.Scene, material:T.MeshPhongMaterial, district:District, survey:Float32Array) {
-  const {ground,surface,shore,zones} = district
+  const {ground,surface,shore,zones,clearance} = district
   const {cols,rows,spacing} = ground
   const tiles: T.BufferGeometry[] = []
   scene.traverse(object=>{
@@ -38,9 +38,8 @@ export function roadSurfaces(scene:T.Scene, material:T.MeshPhongMaterial, distri
     return {position,color,finish,grade,hollow}
   })
   return ({memory,environment}:WorldState)=>{
-    const wet = memory.wetness
-    material.specular.lerpColors(DRY,WET,wet)
-    material.shininess = 21+58*wet
+    material.specular.lerpColors(DRY,WET,memory.wetness)
+    material.shininess = 21+58*memory.wetness
     for (const {position,color,finish,grade,hollow} of roads) {
       let raised = false
       for (let triangle=0; triangle<finish.length; triangle++) {
@@ -54,6 +53,8 @@ export function roadSurfaces(scene:T.Scene, material:T.MeshPhongMaterial, distri
           const x = position.getX(i), z = position.getZ(i)
           const k = cell(environment,x,z)
           const snow = environment.snow[k]
+          const pond = clamp(environment.ponding[k]/POND_DEPTH)
+          const wet = Math.max(pond,environment.wetness[k])
           // Repeated passes clear the through roads until the plough is
           // overwhelmed. Wheel strips stay compacted even in deeper drifts.
           let depth = snow*(paved ? 0.42 : 0.7)
@@ -65,8 +66,10 @@ export function roadSurfaces(scene:T.Scene, material:T.MeshPhongMaterial, distri
             const col = Math.round(x/spacing+(cols-1)/2), row = Math.round(z/spacing+(rows-1)/2)
             const p = row*cols+col
             // Do not turn a verge into a bridge: spans handle the shore.
-            if (col>=0 && col<cols && shore[p]>=FLOOD_BAND && (zones[p]&Zone.Road)) {
-              surface[p] = Math.max(surface[p],survey[p]+depth)
+            if (col>=0 && col<cols && shore[p]>=FLOOD_BAND && clearance[p]>=0 && (zones[p]&Zone.Road)) {
+              const raised = Math.max(surface[p],survey[p]+depth)
+              clearance[p] += raised-surface[p]
+              surface[p] = raised
             }
           }
           const y = Math.fround(grade[i]+depth)
@@ -78,9 +81,9 @@ export function roadSurfaces(scene:T.Scene, material:T.MeshPhongMaterial, distri
           tint.copy(base).multiplyScalar(1-wet*(paved ? 0.53 : 0.28))
           if (!paved && !rail && !ballast) {
             tint.lerp(DUST,environment.drought[k]*0.55)
-            tint.lerp(MUD,memory.mud*(rut ? 1 : 0.74))
+            tint.lerp(MUD,clamp((environment.soil[k]-0.24)*5+wet*0.35)*(rut ? 1 : 0.74))
           }
-          const pools = clamp((memory.puddles-hollow[i]/255)*3)
+          const pools = clamp((Math.max(pond,wet*memory.puddles)-hollow[i]/255)*3)
           if (!rail && !ballast) tint.lerp(PUDDLE,pools*0.76)
           tint.lerp(GLAZE,cold*(wet*(0.26+0.38*pools)+0.15*clamp(memory.frost*15)))
           const cover = clamp(depth*12)*(rut ? 0.4 : 0.97)

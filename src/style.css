@@ -115,6 +115,17 @@ dialog label { display: grid; gap: 10px; margin-top: 24px; }
 #daylight span { display: flex; align-items: center; gap: 5px; }
 #daylight svg { color: var(--gold); }
 #daylight span + span svg { color: #ffa986; }
+#ephemeris { font-size: 11px; color: var(--mist); }
+#ephemeris > span { display: flex; align-items: center; gap: 5px; }
+#ephemeris svg { width: 15px; height: 15px; stroke-width: 1; }
+#lunar-phase { fill: #fffbed; stroke: none; }
+#experiments { border-top: 1px solid #fff3; padding-top: 10px; }
+#experiments button, #years button { flex: 1; }
+#lab { color: var(--gold); }
+#years button { padding: 0; }
+#years button:disabled { opacity: 0.45; cursor: not-allowed; }
+#years[hidden] { display: none; }
+#observer-values { margin-top: 12px; }
 .sheet select, #date, #hour {
   font: inherit;
   color: inherit;

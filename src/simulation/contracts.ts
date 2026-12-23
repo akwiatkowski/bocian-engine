@@ -26,6 +26,20 @@ export interface Memory {
   mud: number
   puddles: number
 }
+export interface Location {
+  latitude:number // degrees north
+  longitude:number // degrees east
+  utcOffset:number // hours east of UTC, fixed standard time
+}
+export interface Microclimate {
+  soil:number
+  temperature:number
+  wind:number
+  wetness:number
+}
+export interface LocalDetail {
+  sample(x:number,z:number):Microclimate | undefined
+}
 export interface Environment {
   cols: number
   rows: number
@@ -43,8 +57,22 @@ export interface Environment {
   ice: Float32Array
   flood: Float32Array
   wind: Float32Array // m/s
+  windX: Float32Array // east, m/s
+  windZ: Float32Array // south, m/s
+  rain: Float32Array // mm/h, liquid equivalent
+  cloud: Float32Array
+  wetness: Float32Array
+  runoff: Float32Array // mm of recent excess
+  flow: Float32Array // mm-equivalent routed water per site
+  waterLevel: Float32Array // m relative to survey
+  bed: Float32Array // lowest surveyed terrain in cell, m
+  ponding: Float32Array // m above dry ground
+  succession: Float32Array
 }
 export interface WorldState {
+  readonly location: Location
+  readonly rewildSince: number | null
+  readonly detail?: LocalDetail
   readonly hours: number
   readonly day: number // 0..365, fractional day of year
   readonly daylight: number // hours
@@ -71,6 +99,11 @@ export interface PlantModel {
 export interface TreeSite { x:number; z:number; species: Species; offsetDays:number; height?:number; radius?:number }
 export interface FieldSite { crop: Crop; offsetDays:number; ring:[number,number][] }
 export interface Geography {
+  location?: Location
+  derelict?: boolean
+  shore?: Float32Array
+  lake?: Uint8Array
+  level?: Float32Array
   cols: number
   rows: number
   spacing: number

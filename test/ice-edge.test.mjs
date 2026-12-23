@@ -58,6 +58,8 @@ test('flood covers low banks, not dry districts below the survey datum',()=>{
     const {state} = new Simulation({...district.ground,zones:district.zones},195*24)
     const bank = center+2*cols // 4 m off centre, 1 m above the surveyed river edge in plan
     function stage(waterLevel) {
+      state.environment.waterLevel.fill(waterLevel)
+      state.environment.ponding.fill(0)
       apply({...state,memory:{...state.memory,waterLevel}})
       assert.equal(district.landing[0],1)
       assert.ok(district.clearance[0]>0)

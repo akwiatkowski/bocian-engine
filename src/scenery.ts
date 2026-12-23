@@ -71,9 +71,8 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   pane.emissiveNode = vec3(1,0.42,0.095).mul(occupied).mul(twilight)
   const spill = new T.MeshBasicMaterial({vertexColors:true,transparent:true,blending:T.AdditiveBlending,depthWrite:false,fog:false})
   const matte = new T.MeshLambertMaterial()
-  const lake = new T.MeshPhongNodeMaterial({side:T.DoubleSide, vertexColors:true,shininess:54,specular:0x82b7c8})
   const pavement = new T.MeshPhongMaterial({side:T.DoubleSide,vertexColors:true,shininess:27})
-  const materials = {box:climate.solid, cone:climate.solid, blob:climate.solid, face:climate.finish, water:lake, pavement, window:pane,
+  const materials = {box:climate.solid, cone:climate.solid, blob:climate.solid, face:climate.finish, pavement, window:pane,
     lamp, pool:spill, leaves:matte, needles:matte, spruce:matte, limb:matte, bud:matte,
     garden:climate.garden, pumpkin:climate.pumpkin, track:climate.track, rut:climate.rut}
   const stands: Stand[] = []
@@ -82,11 +81,10 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
     const group = new T.Group()
     for (const shape of Object.keys(parts) as Shape[]) {
       const data = parts[shape]!, material = materials[shape]
-      const mesh = shape === 'water' || shape === 'face' || shape === 'pavement'
+      const mesh = shape === 'face' || shape === 'pavement'
         ? faces(data,material) : instances(data,primitives[shape],material)
-      mesh.castShadow = shape !== 'water' && shape !== 'pool' && shape !== 'window'
+      mesh.castShadow = shape !== 'pool' && shape !== 'window'
       mesh.receiveShadow = shape !== 'pool'
-      if (shape === 'water') water.push(mesh)
       if (mesh instanceof T.InstancedMesh && (shape==='leaves' || shape==='needles' || shape==='spruce' || shape==='limb' || shape==='bud')) {
         stands.push({shape,x,z,mesh,sites:sites![shape]!})
       }
@@ -127,5 +125,5 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
         || (level === 3 && d >= middle*middle) || (level === 4 && d >= near*near && d < middle*middle)
     }
   }
-  return {environment,detail,illumination}
+  return {environment,detail,illumination,refresh:ground.refresh}
 }

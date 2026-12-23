@@ -14,6 +14,10 @@ import { wildlife } from './wildlife'
 import { railTraffic } from './trains'
 import { graphics } from './quality'
 import { SEASON_DAY, Simulation } from './simulation/engine'
+import { DETAIL_RADIUS } from './simulation/detail'
+import { LAST_HOUR } from './simulation/calendar'
+import { stormEffects } from './storm'
+import * as lab from './lab'
 import { DAY, SCENARIO_HOURS } from './simulation/models'
 import type { Scenario } from './simulation/contracts'
 
@@ -38,7 +42,10 @@ function simulation(district:District) {
   sessionStorage.removeItem('bocian-timeline')
   const hours = Number(query.get('hours') ?? NaN)
   const start = Number.isFinite(hours) ? hours : SEASON_DAY[settings.season]*DAY+DAY/2
-  const engine = new Simulation({...district.ground,zones:district.zones},start,undefined,{},saved ? JSON.parse(saved) : [])
+  const {ground,zones,shore,lake,level,derelict,location} = district
+  const engine = new Simulation({...ground,zones,shore,lake,level,derelict,location},start,undefined,{},saved ? JSON.parse(saved) : [])
+  const abandoned = Number(query.get('rewild') ?? NaN)
+  if (abandoned>=0 && abandoned<=LAST_HOUR) engine.setRewildSince(abandoned)
   const scenario = query.get('weather') ?? (settings.wet ? 'rain' : 'natural')
   if (!saved && Object.hasOwn(SCENARIO_HOURS,scenario)) engine.setScenario(scenario as Scenario)
   const fog = Number(query.get('fog') ?? NaN)
@@ -80,9 +87,10 @@ function load(source: string) {
 function show(district: District) {
   const scene = new T.Scene()
   const engine = simulation(district)
-  const {environment,detail,illumination} = scenery(scene,district,engine.state)
+  const {environment,detail,illumination,refresh} = scenery(scene,district,engine.state)
   environment(engine.state)
-  let revision = engine.state.revision
+  let displayed = engine.state
+  const storm = stormEffects(scene,district)
   const light = lighting(scene,district.lights)
   const air = atmosphere(scene,district)
   const lenses = new Map<T.Camera,T.PostProcessing>()
@@ -99,6 +107,7 @@ function show(district: District) {
     nav.restore(JSON.parse(pose))
   }
   const controls = panorama(nav,district,engine,settings.style,()=>lightingMode)
+  document.querySelector<HTMLButtonElement>('#lab')!.onclick = () => lab.openLab(engine,nav,district,renderer)
   document.querySelector('h1')!.textContent = district.name
   document.title = `Bocian · ${district.name}`
   district.views.forEach((v,i) => {
@@ -122,7 +131,7 @@ function show(district: District) {
   document.querySelector<HTMLElement>('#out')!.onclick = () => nav.zoom(1/0.75)
   document.querySelector<HTMLElement>('#help')!.onclick = () => help.showModal()
   window.addEventListener('keydown', e => {
-    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || help.open || graphicsDialog.open || e.target instanceof HTMLSelectElement) return
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]') || e.target instanceof HTMLSelectElement) return
     switch (e.code) {
       case 'KeyG':
         if (document.pointerLockElement) document.exitPointerLock()
@@ -147,33 +156,44 @@ function show(district: District) {
   let previous = performance.now(), since = previous, count = 0, oldRange = 0
   let first = true
   let lastFrame = 0, night = 0, lastHours = -1
+  let motionSeconds = 0
+  let previewing = false
   function frame(now: number) {
     const elapsed = (now-previous)/1000
-    const paused = document.hidden || help.open || graphicsDialog.open
-    const state = engine.update(paused ? 0 : elapsed)
-    if (revision !== state.revision) {
-      revision = state.revision
+    const shot = lab.sample
+    const paused = document.hidden || !!document.querySelector('dialog[open]')
+    const clock = shot?.simulation ?? engine
+    const state = shot ? clock.state : engine.update(paused ? 0 : elapsed)
+    if (displayed!==state) {
+      displayed = state
       environment(state)
       dirty = true
     }
-    drive(now/1000,state)
-    const camera = nav.update(help.open || graphicsDialog.open ? 0 : Math.min(elapsed,0.06))
-    explore(now)
+    if (previewing!==!!shot) {
+      previewing=!!shot
+      dirty=true
+    }
+    if (!shot) motionSeconds+=elapsed
+    drive(motionSeconds,state)
+    const camera = nav.update(paused || shot ? 0 : Math.min(elapsed,0.06),!!shot)
+    if (!shot) explore(now)
     previous = now
     const range = nav.mode === 'walk' ? 0 : nav.distance
     const anchor = nav.target
     const moving = !camera.position.equals(oldPosition) || !camera.quaternion.equals(oldRotation) || range !== oldRange
-    const skyChanged = lightingMode===AUTO_LIGHT && lastHours!==engine.hours
+    const skyChanged = lastHours!==clock.hours
+    const near = nav.mode!=='plan' && range<DETAIL_RADIUS
+    if (clock.focus(anchor.x,anchor.z,near)) refresh(state,anchor.x,anchor.z,DETAIL_RADIUS+20)
     // Only measure full-rate rendering. Idle smoke and ripples deliberately run at 15 Hz.
     const active = moving || !stats.hidden || (skyChanged && engine.speed>0)
-    adapt(elapsed,!first && !paused && active)
+    if (!shot) adapt(elapsed,!first && !paused && active)
     const changed = dirty || moving
-    if (changed || skyChanged || !stats.hidden || now-lastFrame>=1000/15) {
-      const elapsedDraw=lastFrame && !help.open && !graphicsDialog.open ? (now-lastFrame)/1000 : 0
+    if (shot || changed || skyChanged || !stats.hidden || now-lastFrame>=1000/15) {
+      const elapsedDraw=lastFrame && !paused && !shot ? (now-lastFrame)/1000 : 0
       lastFrame=now
       const plan = nav.mode === 'plan'
       if (changed || skyChanged) {
-        lastHours = engine.hours
+        lastHours = clock.hours
         const sky = light(camera.position,anchor,range,lightingMode,state,lastHours)
         night = sky.night
         illumination(night,state)
@@ -191,12 +211,13 @@ function show(district: District) {
         oldRange = range
         dirty = false
       }
-      controls(camera)
-      sound(camera,state,night,engine.hours)
-      animate(now/1000,night,state)
+      if (!shot) controls(camera)
+      storm(state,clock.hours,motionSeconds,camera.position,anchor,night,!!shot)
+      animate(motionSeconds,night,state)
       const outside=nav.mode==='walk' && !nav.doors.indoors
       // Orthographic zoom changes the frustum, not its 800 m camera offset.
-      animals(elapsedDraw,state,nav.mode==='plan' ? anchor : camera.position,outside,outside && nav.sprinting)
+      const voices=animals(elapsedDraw,state,plan ? anchor : camera.position,outside,outside && nav.sprinting)
+      if (!shot) sound(camera,state,night,clock.hours,voices)
       if (quality.effects) {
         let post = lenses.get(camera)
         if (!post) {
@@ -205,6 +226,7 @@ function show(district: District) {
         }
         post.render()
       } else renderer.render(scene,camera)
+      shot?.afterRender()
       if (first) {
         first = false
         // WebGPU initialises shadow resources during the first pass.

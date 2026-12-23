@@ -173,7 +173,7 @@ export class Navigation {
       x:this.target.x,z:this.target.z,yaw:this.yaw,tilt:this.tilt,distance:this.distance,moved:this.moved}
   }
 
-  restore(pose:Pose) {
+  restore(pose:Pose,fromPreview=false) {
     this.mode = pose.mode
     this.view = Math.max(0,this.district.views.findIndex(v=>v.name===pose.landmark))
     this.moved = pose.moved
@@ -181,12 +181,17 @@ export class Navigation {
     this.yaw = pose.yaw
     this.tilt = pose.tilt
     const {x,z}=pose
-    if (pose.mode==='walk') this.land(x,z)
-    else this.target.set(x,this.height(x,z),z)
+    // A lab preview may still have its flood mask installed. Return to the
+    // known live position; update() validates it against the live mask.
+    if (pose.mode==='walk' && !fromPreview) this.land(x,z)
+    else {
+      this.target.set(x,this.height(x,z),z)
+      if (pose.mode==='walk') this.walker.setTranslation({x,y:0,z})
+    }
   }
 
-  visit(index:number) {
-    this.doors.reset()
+  visit(index:number,preview=false) {
+    if (!preview) this.doors.reset()
     this.view = index
     const {target,feet,yaw,distance} = this.district.views[index]
     this.moved = false
@@ -246,7 +251,7 @@ export class Navigation {
     this.moved = true
   }
 
-  update(dt:number) {
+  update(dt:number,preview=false) {
     const {x,z} = this.target
     const floor = this.elevation(x,z,this.mode==='walk')
     if (floor===-Infinity) this.land(x,z)
@@ -265,7 +270,7 @@ export class Navigation {
     if (right || back) this.pan(right,back,speed*dt*(keys.has('ShiftLeft') ? 3 : 1)/Math.hypot(right,back))
     if (keys.has('KeyQ')) this.yaw += dt
     if (keys.has('KeyE')) this.yaw -= dt
-    if (walking) this.doors.update(dt,this.target,this.yaw)
+    if (walking && !preview) this.doors.update(dt,this.target,this.yaw)
     const camera = this.mode === 'plan' ? this.parallel : this.perspective
     if (camera === this.parallel) {
       const h = this.distance*Math.tan(FOV*Math.PI/360)
