@@ -1,5 +1,6 @@
 import { Wall } from './architecture/facade'
-import { TILE, type Batch } from './batch'
+import type { Batch } from './batch'
+import { indexPlots, measureFootprint } from './buildingUse'
 import { center, nearestRoad } from './settlement'
 import type { Land } from './terrain'
 import { inside, random, type Building, type Ring, type World } from './world'
@@ -34,27 +35,18 @@ const civic = /^(church|cathedral|chapel|commercial|shop|retail|apartments|block
 
 export function buildYards(world: World, land: Land, b: Batch): void {
   const plotAt = indexPlots(world)
-  // One household per parcel: small outbuildings often carry the same tag as the house.
+  // Auxiliary buildings get no domestic garden, even on an unregistered lot.
   const homes = new Map<Ring, { building: Building; plot: Ring | undefined; rank: number; dx: number; dz: number }>()
   for (const building of world.buildings) {
     const { footprint, kind } = building
     const isPublic = civic.test(kind)
     if (!isPublic && !/^(house|residential|detached|semidetached_house|terrace|farm|yes)$/.test(kind)) continue
-    let area = 0, longest = 0, dx = 0, dz = 0
-    for (let i = 0; i < footprint.length; i++) {
-      const [x,z] = footprint[i], [u,v] = footprint[(i+1) % footprint.length]
-      area += x*v - z*u
-      const length = Math.hypot(u-x,v-z)
-      if (length <= longest) continue
-      longest = length
-      dx = (u-x)/length
-      dz = (v-z)/length
-    }
-    area = Math.abs(area)/2
-    if (area < 1 || (!isPublic && (area < 49 || area/longest < 4.7))) continue
+    const { area, dx, dz } = measureFootprint(footprint)
+    if (area < 1) continue
     const plot = plotAt(...center(footprint))
     const key = plot ?? footprint
-    const rank = isPublic ? Infinity : area
+    // A mapped dwelling takes precedence over a larger estimated one.
+    const rank = isPublic ? Infinity : area + (building.inferredUse ? 0 : world.sizeMeters ** 2)
     if ((homes.get(key)?.rank ?? 0) < rank) homes.set(key, {building, plot, rank, dx, dz})
   }
   for (const { path } of world.barriers) {
@@ -153,28 +145,3 @@ export function buildYards(world: World, land: Land, b: Batch): void {
   b.level = 0
 }
 
-function indexPlots(world: World) {
-  const tiles = new Map<number,Ring[]>(), seen = new Set<string>()
-  const limit = Math.ceil(world.sizeMeters/(2*TILE))
-  for (const {id,footprint} of world.plots ?? []) {
-    if (footprint.length < 3 || (id && seen.has(id))) continue
-    seen.add(id)
-    let left = limit, right = -limit, top = limit, bottom = -limit
-    for (const [x,z] of footprint) {
-      left = Math.min(left,Math.floor(x/TILE)); right = Math.max(right,Math.floor(x/TILE))
-      top = Math.min(top,Math.floor(z/TILE)); bottom = Math.max(bottom,Math.floor(z/TILE))
-    }
-    for (let i=Math.max(left,-limit); i<=Math.min(right,limit); i++) {
-      for (let j=Math.max(top,-limit); j<=Math.min(bottom,limit); j++) {
-        const key = i*65536+j
-        const plots = tiles.get(key)
-        if (plots) plots.push(footprint)
-        else tiles.set(key,[footprint])
-      }
-    }
-  }
-  return (x: number,z: number) => {
-    const plots = tiles.get(Math.floor(x/TILE)*65536+Math.floor(z/TILE))
-    if (plots) for (const plot of plots) if (inside(x,z,plot)) return plot
-  }
-}

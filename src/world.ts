@@ -9,6 +9,12 @@ export interface Building {
   height: number | null
   levels: number | null
   kind: string
+  inferredUse?: true
+  building?: string | null
+  housenumber?: string | null
+  shop?: string | null
+  amenity?: string | null
+  tags?: Record<string, string>
   name: string | null
   roofShape: string | null
   buildingColour: string | null

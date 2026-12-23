@@ -83,10 +83,10 @@ export function design(building: Building, area: number, width: number, random: 
   const church = /^(church|cathedral|chapel)$/.test(kind)
   const shop = /^(commercial|retail|shop)$/.test(kind)
   const block = /^(apartments|block|flats)$/.test(kind)
-  const workshop = /^(industrial|warehouse|hangar|factory)$/.test(kind)
-  const smallHouse = !building.name && (building.levels ?? 1) === 1 && (area < 49 || width < 4.7)
-  const shed = workshop || /^(shed|garage|garages|barn|farm_auxiliary)$/.test(kind)
-    || (!church && !block && !shop && smallHouse)
+  const workshop = /^(workshop|industrial|warehouse|hangar|factory)$/.test(kind)
+  const barn = kind === 'barn'
+  const garage = kind === 'garage' || kind === 'garages'
+  const shed = workshop || barn || garage || /^(shed|outbuilding|farm_auxiliary)$/.test(kind)
   const house = !church && !shop && !block && !shed
   const heritage = b.style === 'Heritage', nordic = b.style === 'Nordic', model = b.style === 'Diorama'
   // Neighbours often date from the same building boom; infill has its own age.
@@ -126,7 +126,9 @@ export function design(building: Building, area: number, width: number, random: 
   if (building.height && !church && !shed) floors = Math.max(1, Math.round(building.height / 3))
   if (building.levels) floors = Math.max(1, Math.round(building.levels))
   let height = floors * (2.96 + random() * 0.32)
-  if (shed) height = workshop ? 4.6 : 2.45 + random() * 0.38
+  if (shed) height = 2.45 + random() * 0.38
+  if (workshop) height = 4.6
+  if (barn) height = 3.8
   if (church) height = 6.6
   if (building.height) height = Math.max(floors * 2.6, building.height)
 
@@ -135,6 +137,9 @@ export function design(building: Building, area: number, width: number, random: 
   if (modern && house) pitch *= 0.66
   if (heritage || nordic) pitch = (shed ? 0.6 : 0.89) + random() * (nordic ? 0.48 : 0.22)
   if (model) pitch = shed ? 0.53 : 0.84
+  // Steep hay lofts and low garage roofs, unless the survey specifies the roof.
+  if (barn && !roofShape) pitch = Math.min(0.9, 8 / width)
+  if (garage && !roofShape && !heritage && !nordic) pitch = 0.18
   if (church) pitch = 1.08
   if (roofShape === 'flat' || (!roofShape && !church && !heritage && !nordic && !model &&
     ((workshop && random() < 0.5) || (modern && !shed && random() < 0.36)))) pitch = 0

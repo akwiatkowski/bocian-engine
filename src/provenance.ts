@@ -37,6 +37,12 @@ const platform = detail(mapped,'OSM platform · geometry modelled')
 const building = detail(mapped,'OSM footprint and height tag · 3D geometry inferred')
 const levels = detail(inferred,'OSM footprint and storey count · height and geometry estimated')
 const footprint = detail(inferred,'OSM footprint · height and geometry estimated')
+// Keep the height source independent of the estimated use, in the same six bits.
+const estimatedUses = new Map<string,number[]>()
+for (const kind of ['house','garage','barn','workshop','outbuilding']) {
+  estimatedUses.set(kind,[footprint,levels,building].map(code =>
+    detail(inferred,`${details[code].label} · inferred use: ${kind}`)))
+}
 const addition = detail(generated,'Procedural structure outside mapped footprints')
 const generatedPath = detail(generated,'Procedural path, deck or clearing')
 const discovery = detail(generated,'Procedural discovery')
@@ -103,10 +109,11 @@ export function buildProvenance(world:World,zones:Uint8Array,trees:TreeSite[],si
     if (area) grid.fill(path,i=>{ cells[i]=platform })
     else grid.stroke(path,radius,i=>{ cells[i]=platform })
   }
-  for (const {footprint:ring,height,levels:count} of world.buildings) {
-    let code = footprint
-    if (height && height>0) code = building
-    else if (count && count>0) code = levels
+  for (const {footprint:ring,height,levels:count,inferredUse,kind} of world.buildings) {
+    const uses = inferredUse && estimatedUses.get(kind)
+    let code = uses?.[0] ?? footprint
+    if (height && height>0) code = uses?.[2] ?? building
+    else if (count && count>0) code = uses?.[1] ?? levels
     grid.fill(ring,i=>{ cells[i]=code })
   }
   function cell(x:number,z:number) {

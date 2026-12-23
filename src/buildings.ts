@@ -64,7 +64,7 @@ export function buildBuildings(world: World, land: Land, b: Batch, buildings: Bu
     }
     const floor = high + (style.shed ? 0.08 : 0.23)
     const porch = style.house ? extend(walls, front, span.centre, style, floor, plots, land) : 0
-    if ((!style.workshop && front.width>=1.35) || style.church) {
+    if (((!style.workshop || building.kind==='workshop') && front.width>=1.35) || style.church) {
       const u=front.door(style)
       const width=Math.min(style.church ? 1.94 : 1.28,front.width-0.28)
       front.opening={u,width}

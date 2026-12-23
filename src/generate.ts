@@ -8,6 +8,7 @@ import { environmentSize } from './simulation/environment'
 import { horizons, type Horizons, type Obstacle } from './simulation/shade'
 import { fieldsFor } from './simulation/plants'
 import { buildBuildings } from './buildings'
+import { inferBuildingUse } from './buildingUse'
 import { buildDiscoveries } from './discoveries'
 import type { Entrance } from './entrance'
 import { buildNature } from './nature'
@@ -135,6 +136,7 @@ export function generate(world: World, style: Style) {
   if (world.plots?.some(p=>outsideSurvey(p.footprint,half))) {
     world={...world,plots:world.plots.filter(p=>!outsideSurvey(p.footprint,half))}
   }
+  world = inferBuildingUse(world)
   const b = new Batch(style)
   const land = buildTerrain(world,b)
   b.level = 0
