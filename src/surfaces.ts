@@ -177,6 +177,8 @@ function terrain(scene:T.Scene, {cols,rows,spacing}:Ground, water:T.Mesh[]) {
           const geometry = new T.BufferGeometry()
           geometry.setAttribute('position',position.clone())
           geometry.setAttribute('normal',geo.getAttribute('normal'))
+          // Signed metres interpolate to zero precisely where terrain meets water.
+          geometry.setAttribute('waterDepth',new T.BufferAttribute(new Float32Array(position.count),1))
           // WebGPU requires a four-byte vertex stride. Keep opaque alpha in
           // the fourth channel even when the reflection material is disabled.
           geometry.setAttribute('color',new T.BufferAttribute(new Uint8Array(position.count*4).fill(255),4,true))
@@ -191,11 +193,13 @@ function terrain(scene:T.Scene, {cols,rows,spacing}:Ground, water:T.Mesh[]) {
         sheet.visible = true
         const geometry = sheet.geometry, index = geometry.index!
         const heights = geometry.getAttribute('position'), colors = geometry.getAttribute('color')
+        const depths = geometry.getAttribute('waterDepth')
         let count = 0, low = Infinity, high = -Infinity
         for (let row=start,p=0; p<position.count; row+=cols) {
           for (let i=row; i<row+width; i++,p++) {
             const depth = -clearance[i], y = surface[i]+Math.min(0,depth)
             heights.setY(p,y)
+            depths.setX(p,depth)
             const t = clamp(1-depth/2.5)
             colors.setXYZ(p,DEEP.r+(SHALLOW.r-DEEP.r)*t,DEEP.g+(SHALLOW.g-DEEP.g)*t,DEEP.b+(SHALLOW.b-DEEP.b)*t)
             if (depth>0) {
@@ -220,7 +224,7 @@ function terrain(scene:T.Scene, {cols,rows,spacing}:Ground, water:T.Mesh[]) {
         const sphere = geometry.boundingSphere!
         sphere.center.y = (low+high)/2
         sphere.radius = Math.hypot(extent,(high-low)/2)
-        heights.needsUpdate = colors.needsUpdate = index.needsUpdate = true
+        depths.needsUpdate = heights.needsUpdate = colors.needsUpdate = index.needsUpdate = true
       }
       patches.push({position,color,start,width,center:mesh.position,extent,inundate,detailed:false})
     }

@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import type { District } from './generate'
 import { clamp } from './land/grid'
+import { setWaterTime } from './reflection'
 import { cell, type WorldState } from './simulation/contracts'
 import type { Voice } from './wildlife'
 import { random } from './world'
@@ -68,7 +69,22 @@ export function waterMotion(scene:T.Scene,district:District) {
   const plane=new T.Vector3(), water=liquid(district,plane)
   const matrix=new T.Matrix4(), scale=new T.Vector3()
   const segments=channels(district), nearby:typeof segments=[]
-  const pillars=district.decks.flatMap(deck=>deck.pillar ? [deck.pillar] : [])
+  const pillars=district.decks.flatMap(({pillar})=>{
+    if (!pillar) return []
+    const x=(pillar[0][0]+pillar[1][0])/2, z=(pillar[0][2]+pillar[1][2])/2
+    let nearest=Infinity, flow:typeof segments[number] | undefined
+    for (const segment of segments) {
+      const {ux,uz,length,width}=segment
+      const dx=x-segment.x, dz=z-segment.z
+      const along=Math.min(length,Math.max(0,dx*ux+dz*uz))
+      const distance=(dx-along*ux)**2+(dz-along*uz)**2
+      if (distance<nearest && distance<=(width/2+0.33)**2) {
+        nearest=distance
+        flow=segment
+      }
+    }
+    return [{pillar,flow}]
+  })
   const lastEye=new T.Vector3(Infinity,0,0)
   const ducks=new Map<number,{x:number; z:number; time:number}>()
   let previous=-Infinity, hours=-Infinity
@@ -88,7 +104,9 @@ export function waterMotion(scene:T.Scene,district:District) {
   const eddies=pool('Pillar ripples',new T.RingGeometry(0.9,1,16,1,Math.PI,Math.PI),64,0xd4faff,0.77)
   const leaves=pool('River leaves',new T.CircleGeometry(1,5),180,0xe89c31,0.98)
   const foam=pool('River foam',new T.CircleGeometry(1,7),360,0xe5ffff,0.8)
-  const pools=[rain,wakes,eddies,leaves,foam]
+  const swirls=pool('Eddy foam',new T.RingGeometry(0.82,1,14,1,0,Math.PI*1.35),64,0xe5ffff,0.81)
+  const riffles=pool('River ripples',new T.RingGeometry(0.92,1,12,1,Math.PI*1.2,Math.PI*0.6),180,0xb6ebe8,0.46)
+  const pools=[rain,wakes,eddies,leaves,foam,swirls,riffles]
 
   function place(mesh:T.InstancedMesh,x:number,z:number,yaw:number,width:number,length:number,eye:T.Vector3) {
     if (mesh.count===mesh.instanceMatrix.count || !water(x,z,Math.max(width,length))) return
@@ -162,6 +180,7 @@ export function waterMotion(scene:T.Scene,district:District) {
         const t=d/length, side=(noise[(n+1)&4095]-0.5)*width*0.75
         const px=x+d*ux+side*(ax+(bx-ax)*t), pz=z+d*uz+side*(az+(bz-az)*t)
         const yaw=Math.atan2(ux,uz), size=0.12+noise[(n+2)&4095]*0.1
+        place(riffles,px,pz,yaw,size*3.4,size*1.8,eye)
         if (noise[(n+3)&4095]<0.46) {
           place(leaves,px,pz,yaw+n+seconds*0.65,size*0.51,size,eye)
         } else {
@@ -170,7 +189,7 @@ export function waterMotion(scene:T.Scene,district:District) {
         }
       }
     }
-    for (const pillar of pillars) for (let i=0;i<2;i++) {
+    for (const {pillar,flow} of pillars) for (let i=0;i<2;i++) {
       const [x,y,z]=pillar[i], other=pillar[1-i]
       if ((x-eye.x)**2+(z-eye.z)**2>RANGE**2 || !water(x,z,0) || Math.abs(plane.y-y)>2) continue
       const yaw=Math.atan2(x-other[0],z-other[2])
@@ -179,10 +198,25 @@ export function waterMotion(scene:T.Scene,district:District) {
         const d=phase*1.25
         place(eddies,x+Math.sin(yaw)*d,z+Math.cos(yaw)*d,yaw,0.44+phase*0.65,0.25+phase*0.48,eye)
       }
+      // Only the downstream end of a bridge pier sheds vortices. Alternate
+      // sides, counter-rotate the foam and carry it away with the current.
+      if (!flow) continue
+      const {ux,uz}=flow
+      if ((x-other[0])*ux+(z-other[2])*uz<0) continue
+      for (let j=0;j<4;j++) {
+        const side=j%2 ? 1 : -1
+        const age=(seconds*0.24+j/4)%1
+        const along=0.5+age*2.8, across=side*(0.32+age*0.23)
+        const px=x+ux*along-uz*across, pz=z+uz*along+ux*across
+        const radius=0.34*Math.sin(age*Math.PI)
+        if (radius<0.03) continue
+        place(swirls,px,pz,Math.atan2(ux,uz)+side*age*10,radius,radius,eye)
+      }
     }
   }
 
   return (state:WorldState,seconds:number,eye:T.Vector3,voices:readonly Voice[])=>{
+    setWaterTime(scene,seconds)
     for (const mesh of pools) mesh.count=0
     if (seconds<previous || (state.hours!==hours && state.hours!==hours+1)) ducks.clear()
     impacts(state,seconds,eye)
