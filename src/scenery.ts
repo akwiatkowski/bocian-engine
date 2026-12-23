@@ -8,6 +8,7 @@ import { vegetation, type Stand } from './foliage'
 import type { Quality } from './quality'
 import { surfaces } from './surfaces'
 import { agriculture } from './fields'
+import { lakeLife } from './lakeLife'
 import { exposure } from './exposure'
 import { coatWires, powerOut } from './infrastructure'
 import type { WorldState } from './simulation/contracts'
@@ -102,6 +103,7 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   })
   const reflect = reflection(scene,water)
   const canopy = vegetation(scene,stands,district)
+  const shore = lakeLife(scene,district)
   const crops = agriculture(scene,district)
   const ground = surfaces(scene,district,pavement,water)
   district.tiles.length = 0
@@ -137,6 +139,7 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
     reflect(eye,quality.reflections,state)
     canopy(camera,eye,altitude,quality,state)
     crops(state,camera.position)
+    shore(state,camera.position)
     for (const {x,z,level,group} of tiles) {
       const d = (eye.x-x)**2 + (eye.z-z)**2 + altitude*altitude
       group.visible = level === 0 || (level === 1 && d < middle*middle) || (level === 2 && d < near*near)

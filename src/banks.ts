@@ -34,6 +34,11 @@ export function buildBanks(world: World, land: Land, b: Batch): void {
         if (flags & Zone.Water || !(flags & Zone.Shore)) continue
       }
       if (flags & Zone.Farm || blocked(land, x, z, 1.6)) continue
+      // Seed the landward fringe too. The live waterline decides which
+      // roots are in the moist band, including when a flood climbs the bank.
+      if (!marsh && patch > 0.3 && roll > 0.42 && roll < 0.75) {
+        reeds(b, land, x, z, false, rand)
+      }
       // Average wet neighbours instead of following the stair-steps of the mask.
       let dx = 0, dz = 0
       for (let i = 0; i < 8; i++) {
@@ -157,7 +162,7 @@ function reeds(b: Batch, land: Land, x: number, z: number, marsh: boolean, rand:
   for (let i = 0; i < count; i++) {
     const u = x + (rand() - 0.5) * 4.3, v = z + (rand() - 0.5) * 3.4
     const flags = land.zone(u, v)
-    if (!(flags & (Zone.Water | Zone.Marsh)) || flags & BLOCKED || blocked(land, u, v, 0.74)) continue
+    if (!(flags & (Zone.Water | Zone.Marsh | Zone.Shore)) || flags & (BLOCKED | Zone.Farm) || blocked(land, u, v, 0.74)) continue
     const y = land.height(u, v)
     const h = 0.89 + rand() * 1.03
     const angle = rand() * TAU
@@ -181,8 +186,8 @@ function lilies(b: Batch, land: Land, x: number, z: number, rand: Random) {
     const r = 0.14 + rand() * 0.19, angle = rand() * TAU
     b.level = 1
     b.cover(Cover.Lily, u, y, v, r, 1, r, angle, i % 2 ? 0x84a647 : 0x548342)
-    if (rand() > 0.22) continue
+    if (rand() > 0.34) continue
     b.level = 2
-    b.cover(Cover.WaterFlower, u, y, v, 0.15, 0.1, 0.15, angle, 0xffcbd4)
+    b.cover(Cover.WaterFlower, u, y, v, r * 0.65, 0.13, r * 0.65, angle, i % 3 ? 0xffcbd4 : 0xfff1bd)
   }
 }

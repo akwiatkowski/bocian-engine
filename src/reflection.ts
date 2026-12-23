@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
-import { cameraPosition, cameraViewMatrix, float, positionWorld, reflector, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { cameraPosition, cameraViewMatrix, float, mix, positionWorld, reflector, texture, time, uniform, vec2, vec3, vec4, vertexColor } from 'three/tsl'
+import { clamp } from './land/grid'
 import { cell, type WorldState } from './simulation/contracts'
 
 // One mirror for the nearest reach, not one extra scene pass per pond. Coplanar
@@ -23,26 +24,61 @@ export function reflection(scene: T.Scene, water: T.Mesh[]) {
   const view = cameraPosition.sub(positionWorld).normalize()
   // Schlick's Fresnel approximation, amplified at grazing angles for stylised water.
   const weight = float(1).sub(view.y.abs()).pow(5).mul(0.53).add(0.23)
-  const reflected = new T.MeshStandardNodeMaterial({side:T.DoubleSide, vertexColors:true, color:0xb8cbd2, roughness:0.23})
+  // Ground and water share a depth palette. Mix in suspended matter at
+  // the water fragment, not at the viewer's location on the bank.
+  const pigments = new T.DataTexture()
+  pigments.format = T.RGFormat
+  pigments.magFilter = pigments.minFilter = T.LinearFilter
+  const scale = uniform(new T.Vector2())
+  const site = texture(pigments,positionWorld.xz.mul(scale).add(0.5))
+  const x = positionWorld.x, z = positionWorld.z
+  const streak = x.mul(0.53).add(z.mul(0.24).sin().mul(3)).sin().add(z.mul(1.63).add(x).sin().mul(0.44))
+  const algae = site.r.mul(streak.smoothstep(-0.2,1.3).mul(0.76).add(0.24))
+  const green = mix(vertexColor().rgb,vec3(0.25,0.42,0.047),algae)
+  const waterColor = mix(green,vec3(0.38,0.22,0.084),site.g)
+  const reflected = new T.MeshStandardNodeMaterial({side:T.DoubleSide, roughness:0.23})
+  reflected.colorNode = waterColor.mul(vec3(0.48,0.6,0.64))
   reflected.normalNode = normal
-  reflected.emissiveNode = mirror.rgb.mul(weight).mul(float(1).sub(strength.mul(0.32)))
-  const materials = new Set<T.MeshPhongNodeMaterial>()
+  const gloss = algae.mul(0.68).add(site.g.mul(0.26)).oneMinus()
+  reflected.emissiveNode = mirror.rgb.mul(weight).mul(float(1).sub(strength.mul(0.32))).mul(gloss)
   const reaches:{mesh:T.Mesh; original:T.Mesh['material']; sphere:T.Sphere}[] = []
-  const localEye = new T.Vector3(), silt = new T.Color(0xf1b075)
+  const localEye = new T.Vector3()
   let revision = -1, previous = -1
   return (eye:T.Vector3, enabled:boolean, state:WorldState) => {
     // Inland hollows may first acquire a surface years into a replay.
     while (reaches.length<water.length) {
       const mesh = water[reaches.length]
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere()
-      if (mesh.material instanceof T.MeshPhongNodeMaterial && !materials.has(mesh.material)) {
+      if (mesh.material instanceof T.MeshPhongNodeMaterial && mesh.material.colorNode!==waterColor) {
         mesh.material.normalNode = normal
-        materials.add(mesh.material)
+        mesh.material.vertexColors = false
+        mesh.material.colorNode = waterColor
       }
       reaches.push({mesh, original:mesh.material, sphere:mesh.geometry.boundingSphere!})
     }
     const grid = state.environment
     const k = cell(grid,eye.x,eye.z)
+    if (revision!==state.revision && reaches.length) {
+      if (!pigments.image.data) {
+        pigments.image = {data:new Uint8Array(grid.cols*grid.rows*2),width:grid.cols,height:grid.rows}
+        scale.value.set(1/(grid.cols*grid.spacing),1/(grid.rows*grid.spacing))
+      }
+      const bytes = pigments.image.data
+      // Model B visual response, not a water-quality measurement. The
+      // growing season needs 250..950 degree days (base 5 C). Nutrients
+      // arrive with runoff; a large flood instead flushes the scum away.
+      const season = clamp((state.memory.heat-250)/700)*clamp((state.daylight-10)/3)
+      for (let i=0,p=0; i<grid.runoff.length; i++,p+=2) {
+        const heat = season*clamp((grid.temperature[i]-10)/14)
+        // Half saturation at 12 mm of recent excess or 180 mm-equivalent
+        // routed through a site; local rising water re-suspends bed silt.
+        const load = grid.runoff[i]/12+grid.flow[i]/180
+        const runoff = load/(1+load)
+        bytes[p] = 255*heat*(0.56+0.44*runoff)*(1-0.8*grid.flood[i])
+        bytes[p+1] = 255*clamp(0.62*runoff+0.35*grid.flood[i]+0.12*state.memory.mud)
+      }
+      pigments.needsUpdate = true
+    }
     if (revision!==state.revision || previous!==k) {
       revision = state.revision
       previous = k
@@ -50,10 +86,7 @@ export function reflection(scene: T.Scene, water: T.Mesh[]) {
       const speed = direction.value.length()
       direction.value.normalize()
       strength.value = Math.min(1,speed/14+grid.rain[k]*0.055)
-      const turbidity = 0.8*grid.flood[k]+0.2*state.memory.mud
-      reflected.color.setHex(0xb8cbd2).lerp(silt,turbidity)
       reflected.roughness = 0.18+0.38*strength.value
-      for (const material of materials) material.color.setHex(0xffffff).lerp(silt,turbidity)
     }
     let distance = 155, plane = 0 // metres: don't reflect across a distant valley
     if (enabled) for (const {mesh,sphere} of reaches) {

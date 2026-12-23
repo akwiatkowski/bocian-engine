@@ -100,7 +100,10 @@ const cryosphere:Models['cryosphere'] = (m,w) => {
   // Settlement towards compact cover in an ordinary winter; blowing snow
   // accumulates faster than settlement in a blizzard.
   m.snow -= Math.max(0,m.snow-0.16)*0.012
+  const previousIce = m.ice
   m.ice = Math.min(0.55,Math.max(0,m.ice + (cold*0.00037/(1+8*m.ice)-warm*0.0014)))
+  // Model B: fragments disperse over two days after the sheet breaks up.
+  m.iceDebris = m.iceDebris*(1-1/(2*DAY))+Math.max(0,previousIce-m.ice)
   m.frost = Math.min(0.65,Math.max(0,m.frost + cold*0.00025/(1+6*m.snow)-warm*0.00095))
   return w.rain-snowMm+meltMm
 }

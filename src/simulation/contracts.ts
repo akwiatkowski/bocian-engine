@@ -23,6 +23,7 @@ export interface Memory {
   snow: number // m
   frost: number // m
   ice: number // m on still water
+  iceDebris: number // m equivalent of recently broken lake ice
   damage: number
   waterLevel: number // m relative to survey
   flood: number

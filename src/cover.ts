@@ -122,6 +122,7 @@ export function groundCover(scene: T.Scene, tiles: Tile[], material: (kind:Cover
       geo.setAttribute('plant',roots)
       geo.setAttribute('tint',tints)
       const mesh=new T.InstancedMesh(geo,material(kind),count)
+      mesh.userData.cover=kind
       bindAxes(mesh)
       mesh.receiveShadow=true
       mesh.castShadow=kind===Cover.Reed

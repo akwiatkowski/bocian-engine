@@ -27,7 +27,7 @@ function initialMemory(climate?:Geography['climate']):Memory {
   const soil=typeof moisture==='number' && moisture>0 && moisture<=0.46 ? moisture : 0.29
   const snow=typeof depth==='number' && depth>0 && depth<=1.4 ? depth : 0
   return {wetness:0,soil,groundwater:0.5,drought:0,heat:0,snow,frost:0,
-    ice:0,damage:0,waterLevel:0,flood:0,mud:0,puddles:0}
+    ice:0,iceDebris:0,damage:0,waterLevel:0,flood:0,mud:0,puddles:0}
 }
 
 // Render caches may see a sequence of live and lab states. Revision numbers
