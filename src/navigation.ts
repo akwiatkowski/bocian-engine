@@ -72,9 +72,20 @@ export class Navigation {
     },{passive:false})
   }
 
+  // Walk the actual plank or log even when narrower than a terrain sample.
+  private deckAt(x:number,z:number) {
+    for (const {start:[ax,az],end:[bx,bz],halfWidth,y} of this.district.decks) {
+      const dx=bx-ax, dz=bz-az
+      const t=T.MathUtils.clamp(((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz),0,1)
+      if ((x-ax-t*dx)**2 + (z-az-t*dz)**2 <= halfWidth**2) return y
+    }
+  }
+
   // PlaneGeometry splits each quad along the south-west to north-east diagonal.
   // Interpolate the same triangle as the rendered ground, not the opposite diagonal.
   height(x:number,z:number) {
+    const deck = this.deckAt(x,z)
+    if (deck !== undefined) return deck
     const {cols, rows, spacing} = this.district.ground
     const data = this.district.surface
     const u = T.MathUtils.clamp(x/spacing + (cols-1)/2,0,cols-1)
@@ -155,7 +166,7 @@ export class Navigation {
       const {cols, rows, spacing} = this.district.ground
       const i = Math.round((p.x+x)/spacing+(cols-1)/2)
       const j = Math.round((p.z+z)/spacing+(rows-1)/2)
-      if (this.district.landing[j*cols+i] === 2) return
+      if (this.district.landing[j*cols+i] === 2 && this.deckAt(p.x+x,p.z+z) === undefined) return
     }
     const edge = this.district.size/2 - 2
     p.x = T.MathUtils.clamp(p.x+x,-edge,edge)

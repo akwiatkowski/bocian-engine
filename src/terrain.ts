@@ -4,11 +4,20 @@ import { Grid, Zone, clamp } from './land/grid'
 import { buildTransport } from './land/transport'
 
 export { Zone }
+export interface Deck {
+  start: Point
+  end: Point
+  halfWidth: number
+  y: number
+}
 export interface Land {
   height: Height
   heights: Float32Array
   zone: (x: number, z: number) => number
   reservePath: (a: Point, b: Point, radius: number) => void
+  reserveBuilding: (a: Point, b: Point, radius: number) => void
+  decks: Deck[]
+  deck: (a: Point, c: Point, halfWidth: number, y: number) => void
 }
 
 const PALETTE = {
@@ -23,7 +32,6 @@ const BANK = 18
 export function buildTerrain(world: World, b: Batch): Land {
   const { cols, rows, resolution, heights: dem } = world.terrain
   const grid = new Grid(cols, rows, resolution)
-  const {zone, reservePath} = mapZones(world, grid)
   const grade = Float32Array.from(dem)
   const scratch = new Float32Array(grid.length)
   // The source DEM is quantised in whole metres. Filter the steps, then take a
@@ -32,6 +40,7 @@ export function buildTerrain(world: World, b: Batch): Land {
   const valley = grade.slice()
   smooth(grid, valley, scratch, 15)
   const { shore, level } = mapWater(world, grid, grade, valley)
+  const {zone, reservePath, reserveBuilding} = mapZones(world, grid, grid.sample(shore))
   const corridor = scratch.fill(0)
   for (const { path, width } of world.roads) {
     grid.stroke(path, width / 2 + 5, (i, d) => {
@@ -103,10 +112,15 @@ export function buildTerrain(world: World, b: Batch): Land {
   b.ground(ground, colors, cols, rows, resolution)
   drawWater(b, grid, shore, level)
   buildTransport(world, b, grid, grid.sample(grade), grid.sample(shore), zone, heights)
-  return { height: grid.sample(heights), heights, zone, reservePath }
+  const decks: Deck[] = []
+  function deck(start: Point, end: Point, halfWidth: number, y: number) {
+    decks.push({start,end,halfWidth,y})
+    reservePath(start,end,halfWidth)
+  }
+  return { height:grid.sample(heights), heights, zone, reservePath, reserveBuilding, decks, deck }
 }
 
-function mapZones(world: World, terrain: Grid) {
+function mapZones(world: World, terrain: Grid, bankDistance: Height) {
   const scale = Math.min(4, Math.max(1, Math.ceil(terrain.step / 0.5)))
   const grid = new Grid((terrain.cols - 1) * scale + 1, (terrain.rows - 1) * scale + 1, terrain.step / scale)
   const flags = new Uint8Array(grid.length)
@@ -114,18 +128,17 @@ function mapZones(world: World, terrain: Grid) {
   for (const ring of world.wetlands) grid.fill(ring, i => { flags[i] |= Zone.Marsh })
   for (const ring of world.farmland) grid.fill(ring, i => { flags[i] |= Zone.Farm })
   for (const { footprint } of world.buildings) grid.fill(footprint, i => { flags[i] |= Zone.Building })
-  for (const ring of world.water) {
-    grid.fill(ring, i => { flags[i] |= Zone.Water })
-    grid.stroke(ring, SHORE, i => { flags[i] |= Zone.Shore }, true)
+  // Use the rendered bank contour for plant exclusion and crossing placement.
+  // Restrict sampling to the vicinity of mapped shorelines, not an entire city.
+  function bank(i: number) {
+    const d = bankDistance(i%grid.cols*grid.step-grid.halfWidth,Math.floor(i/grid.cols)*grid.step-grid.halfDepth)
+    if (d<=0) flags[i] |= Zone.Water
+    else flags[i] &= ~Zone.Water
+    if (Math.abs(d)<=SHORE) flags[i] |= Zone.Shore
   }
-  for (const { path, width } of world.waterways) {
-    const radius = Math.max(terrain.step * 0.8, width / 2)
-    grid.stroke(path, radius + SHORE, (i, d) => {
-      if (flags[i] & Zone.Water) return
-      if (d >= radius - SHORE) flags[i] |= Zone.Shore
-      if (d <= radius) flags[i] |= Zone.Water
-    })
-  }
+  for (const ring of world.water) grid.fill(ring, i => { flags[i] |= Zone.Water })
+  for (const ring of world.water) grid.stroke(ring,SHORE+3,bank,true)
+  for (const {path,width} of world.waterways) grid.stroke(path,width/2+SHORE+3,bank)
   for (const { path, width } of world.roads) grid.stroke(path, width / 2 + 1, i => { flags[i] |= Zone.Road })
   for (const { path } of world.rails) grid.stroke(path, 3, i => { flags[i] |= Zone.Rail })
   for (const { path, area } of world.platforms) {
@@ -135,13 +148,16 @@ function mapZones(world: World, terrain: Grid) {
   function reservePath(a: Point, b: Point, radius: number) {
     grid.stroke([a,b], radius, i => { flags[i] |= Zone.Road })
   }
+  function reserveBuilding(a: Point, b: Point, radius: number) {
+    grid.stroke([a,b], radius, i => { flags[i] |= Zone.Building })
+  }
   function zone(x: number, z: number) {
     const col = Math.round((x + grid.halfWidth) / grid.step)
     const row = Math.round((z + grid.halfDepth) / grid.step)
     if (col < 0 || col >= grid.cols || row < 0 || row >= grid.rows) return 0
     return flags[row * grid.cols + col]
   }
-  return {zone,reservePath}
+  return {zone,reservePath,reserveBuilding}
 }
 
 function smooth(grid: Grid, field: Float32Array, scratch: Float32Array, metres: number) {
@@ -190,6 +206,12 @@ function mapWater(world: World, grid: Grid, grade: Float32Array, valley: Float32
     grid.stroke(path, radius + BANK, (i, d) => { stream[i] = Math.min(stream[i], d - radius) })
   }
   for (let i = 0; i < grid.length; i++) {
+    // Keep mapped centrelines intact. Two noisefields move the lake margin by
+    // at most 2 m (one source sample) to form small inlets and gravel spits.
+    if (Math.abs(shore[i]) < SHORE) {
+      const x = (i%grid.cols)*grid.step, z = Math.floor(i/grid.cols)*grid.step
+      shore[i] += (noise(x/7,z/7)*3 + noise(x/3,z/3)-2)*(1-Math.abs(shore[i])/SHORE)
+    }
     if (stream[i] >= BANK) continue
     level[i] += (valley[i] - 0.68 - level[i]) * clamp(shore[i] / BANK)
     shore[i] = Math.min(shore[i], stream[i])

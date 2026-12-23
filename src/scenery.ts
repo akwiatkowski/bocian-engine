@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { TILE, type Ground, type Shape, type Tile } from './batch'
 import type { District } from './generate'
 import { horizon } from './horizon'
+import { reflection } from './reflection'
 
 // One upload per RGB value, including the sRGB -> linear colour conversion.
 const colors = new Map<number,T.Color>()
@@ -86,6 +87,7 @@ export function scenery(scene: T.Scene, district: District) {
   const lake = new T.MeshPhongMaterial({side:T.DoubleSide, vertexColors:true,shininess:54,specular:0x82b7c8})
   const pavement = new T.MeshPhongMaterial({side:T.DoubleSide,vertexColors:true,shininess:27})
   const materials = { box:matte, cone:matte, blob:matte, face:surface, water:lake, pavement, window:pane, pool:spill }
+  const water: T.Mesh[] = []
   const tiles = district.tiles.map(({x,z,level,parts}: Tile) => {
     const group = new T.Group()
     for (const shape of Object.keys(parts) as Shape[]) {
@@ -94,11 +96,13 @@ export function scenery(scene: T.Scene, district: District) {
         ? faces(data,material) : instances(data,primitives[shape],material)
       mesh.castShadow = shape !== 'water' && shape !== 'pool' && shape !== 'window'
       mesh.receiveShadow = shape !== 'pool'
+      if (shape === 'water') water.push(mesh)
       group.add(mesh)
     }
     scene.add(group)
     return {x,z,level,group}
   })
+  const reflect = reflection(scene,water)
   district.tiles.length = 0
   colors.clear()
   // Include half a tile's diagonal in the LOD budget to preserve nearby detail
@@ -106,6 +110,7 @@ export function scenery(scene: T.Scene, district: District) {
   const margin = TILE / Math.SQRT2
   const near = 55 + margin, middle = 145 + margin
   return (eye: T.Vector3, altitude: number, night: number, wet:boolean) => {
+    reflect(eye)
     // Smooth wet asphalt catches the sun and the specular streak under each lamp.
     pavement.color.setHex(wet ? 0x919ba4 : 0xffffff)
     pavement.specular.setHex(wet ? 0xacbdcf : 0x101010)

@@ -3,7 +3,8 @@ import type { Season, Style } from './options'
 import { buildBuildings } from './buildings'
 import { buildNature } from './nature'
 import { buildSettlement, center, nearestRoad } from './settlement'
-import { buildTerrain, type Land, Zone } from './terrain'
+import { buildTerrain, type Deck, type Land, Zone } from './terrain'
+import { buildBanks } from './banks'
 import type { Point, World } from './world'
 
 // Viewpoints are derived from the scene. The demo has no list of town-specific coordinates.
@@ -81,7 +82,19 @@ function viewpoints(world: World, land: Land) {
       }
     }
   }
-  if (lake) views.push(lake)
+  if (lake) {
+    // At a lake with a pier, walking starts at its landing looking out over the planks.
+    let nearest = 110 // m: reject structures belonging to a more distant water body
+    for (const {start,end,halfWidth} of land.decks) {
+      if (halfWidth<0.7) continue
+      const d = Math.hypot(lake.target[0]-start[0],lake.target[1]-start[1])
+      if (d>=nearest) continue
+      const yaw = Math.atan2(end[0]-start[0],end[1]-start[1])
+      lake = {name:'Lake', target:end, feet:start, yaw:yaw+0.38, distance:74}
+      nearest = d
+    }
+    views.push(lake)
+  }
   if (river && (!lake || Math.hypot(lake.feet[0]-river.feet[0],lake.feet[1]-river.feet[1]) > 85)) views.push(river)
   if (trail) views.push(trail)
   const station = world.stations[0]
@@ -108,6 +121,7 @@ export function generate(world: World, season: Season, style: Style) {
   b.level = 0
   buildBuildings(world,land,b)
   const {lights,walls} = buildSettlement(world,land,b)
+  buildBanks(world,land,b)
   buildNature(world,land,b)
   for (const {footprint} of world.buildings) {
     if (footprint.length > 2) walls.push([...footprint,footprint[0]])
@@ -120,7 +134,7 @@ export function generate(world: World, season: Season, style: Style) {
     if (zone & Zone.Water && !(zone & Zone.Road)) landing[j*cols+i] = 2
     else if (!(zone & Zone.Building)) landing[j*cols+i] = 1
   }
-  return { ...b.finish(), lights, walls, landing, backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
+  return { ...b.finish(), lights, walls, landing, decks:land.decks, backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
     surface:land.heights, views:viewpoints(world,land) }
 }
 export interface District {
@@ -130,6 +144,7 @@ export interface District {
   views: View[]
   surface: Float32Array
   landing: Uint8Array
+  decks: Deck[]
   ground: Ground
   tiles: Tile[]
   lights: Vec[]
