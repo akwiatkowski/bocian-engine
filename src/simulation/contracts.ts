@@ -1,3 +1,5 @@
+import type { World } from '../world'
+
 // Simulation boundary. Distances are metres, time is in simulated hours since
 // 1 January of year zero (a repeating 365-day calendar), fractions are 0..1.
 export type Scenario = 'natural' | 'rain' | 'drought' | 'gale' | 'flood' | 'blizzard' | 'thaw'
@@ -107,6 +109,7 @@ export interface Climate {
   weekly?: Partial<Record<'solarRadiation'|'sunshine'|'windSpeed'|'snowDepth'|'soilMoisture',Normals>>
 }
 export interface Geography {
+  barriers?: World['barriers']
   climate?: Climate
   location?: Location
   derelict?: boolean

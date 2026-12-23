@@ -163,11 +163,12 @@ export function generate(world: World, style: Style) {
   return { ...b.finish(), walls, entrances, sites, landing, decks:[...land.decks,...land.bridges], backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
     fields, fieldIds, zones, trees:b.trees, shore:land.shore, level:land.level, lake:land.lake, clearance:new Float32Array(landing.length),
     lights:b.derelict ? [] : lights, chimneys:b.derelict ? [] : b.chimneys,
-    soundSites:b.soundSites, climate:world.climate,
+    soundSites:b.soundSites, climate:world.climate, barriers:world.barriers,
     location:siteLocation(world.lat,world.lon,world.utcOffset), derelict:b.derelict,
     surface:land.heights, routes:land.routes, views:viewpoints(world,land) }
 }
 export interface District {
+  barriers: World['barriers']
   climate?: World['climate']
   location: Location
   derelict: boolean

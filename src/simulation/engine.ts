@@ -7,6 +7,7 @@ import { LAST_HOUR } from './calendar'
 import { astronomy } from './astronomy'
 import { fronts, STORM_HISTORY } from './fronts'
 import { SiteDetail } from './detail'
+import { snowDrift } from './drifts'
 import { simplified } from './simplified'
 
 // Art direction: blossom, standing grain, leaf colour and settled snow.
@@ -37,6 +38,7 @@ export class Simulation {
   private readonly grid
   private readonly location
   private readonly bands
+  private readonly drift
   private readonly detail
   private drain
   private grow
@@ -58,6 +60,7 @@ export class Simulation {
     this.grid = environmentGrid(geography)
     this.detail = new SiteDetail(geography,this.grid)
     this.bands = fronts(this.grid,seed)
+    this.drift = snowDrift(geography,this.grid)
     this.models = {...simplified,...models}
     this.drain = this.models.drainage(geography,this.grid)
     this.grow = this.models.succession(geography,this.grid)
@@ -188,6 +191,7 @@ export class Simulation {
     // Route the hourly pulse at its boundary on playback AND direct seek.
     // Fractional cloud motion must not change a frozen hydrology tick.
     this.bands.current(this.hour,weather,scenario)
+    if (this.memory.snow>0) this.drift()
     this.drain(this.grid,weather,this.memory)
     this.grow(this.grid,this.hour,this.abandonment)
     const minute = Math.floor(this.cursor*60)/60
