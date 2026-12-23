@@ -2,6 +2,9 @@ import * as T from 'three/webgpu'
 import type { Entrance } from './entrance'
 import { furniture, pendant, sizes, windowFrame, type Piece } from './interior/fittings'
 import { InteriorMesh } from './interior/mesh'
+import { interiorLighting, type WindowPane } from './interior/lighting'
+import type { Sunlight } from './light'
+import type { WorldState } from './simulation/contracts'
 import { inside, random, type Point, type Ring } from './world'
 
 const FABRICS = [0x447672, 0x9e4735, 0x56728b, 0x778451, 0xb86a42]
@@ -11,7 +14,13 @@ const DOOR = 2.16
 // A shoulder, controller skin and wall half-thickness on each side need 0.85 m.
 const AISLE = 1.06
 
-export function furnish(home: Entrance): { group: T.Group, walls: Ring[] } {
+export interface Interior {
+  group: T.Group
+  walls: Ring[]
+  illuminate(sky:Sunlight, state:WorldState, angle:number): void
+}
+
+export function furnish(home: Entrance): Interior {
   const [ox, oz] = home.origin, c = Math.cos(home.yaw), s = Math.sin(home.yaw)
   const ring: Ring = home.ring.map(([x,z]) => [(x-ox)*c-(z-oz)*s, (x-ox)*s+(z-oz)*c])
   const contour = ring.map(([x,z]) => new T.Vector2(x,z))
@@ -24,6 +33,7 @@ export function furnish(home: Entrance): { group: T.Group, walls: Ring[] } {
   const cloth = home.derelict ? 0x796f58 : FABRICS[Math.floor(roll()*FABRICS.length)]
   const b = new InteriorMesh()
   const walls: Ring[] = []
+  const panes: WindowPane[] = []
   const bounds = new T.Box2().setFromPoints(contour)
   const { min, max } = bounds
   const floor = home.derelict ? 0x706354 : home.era === 'Contemporary' ? 0xcfaa7a : 0xb88255
@@ -69,7 +79,7 @@ export function furnish(home: Entrance): { group: T.Group, walls: Ring[] } {
     for (let j=0; j<bays; j++) {
       const centre = spacing*(j+0.5)+(church ? 0.34 : 0)
       if (front && Math.abs(x-centre)<(home.width+width)/2+0.28) continue
-      windowFrame(b, home, centre, width, cloth, church)
+      windowFrame(b, home, centre, width, cloth, church, panes)
     }
   }
 
@@ -133,14 +143,16 @@ export function furnish(home: Entrance): { group: T.Group, walls: Ring[] } {
   }
 
   const group = new T.Group()
-  group.add(b.finish())
+  const room = b.finish()
+  group.add(room)
+  const illuminate = interiorLighting(group, room.material, home, panes, ring, walls)
   group.position.set(ox, home.floor, oz)
   group.rotation.y = home.yaw
   for (const wall of walls) for (const p of wall) {
     const [x,z] = p
     p[0] = ox+c*x+s*z; p[1] = oz-s*x+c*z
   }
-  return { group, walls }
+  return { group, walls, illuminate }
 }
 
 // Even-odd spans at a fixed X or Z, including disjoint wings of a concave plan.

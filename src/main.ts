@@ -4,7 +4,7 @@ import type { District } from './generate'
 import { geography } from './geography'
 import { Navigation, type Mode } from './navigation'
 import { scenery } from './scenery'
-import { AUTO_LIGHT, lighting } from './light'
+import { AUTO_LIGHT, lighting, type Sunlight } from './light'
 import { soundscape } from './sound'
 import { atmosphere, lens } from './air'
 import { options } from './options'
@@ -97,6 +97,7 @@ async function show(district:District,survey:Blob) {
   let displayed = engine.state
   const storm = stormEffects(scene,district)
   const light = lighting(scene,district.lights)
+  let sky:Sunlight
   const air = atmosphere(scene,district)
   const lenses = new Map<T.Camera,T.PostProcessing>()
   weather.onclick = () => engine.setScenario(engine.state.scenario==='rain' ? 'natural' : 'rain')
@@ -203,7 +204,7 @@ async function show(district:District,survey:Blob) {
       const plan = nav.mode === 'plan'
       if (changed || skyChanged) {
         lastHours = clock.hours
-        const sky = light(camera.position,anchor,range,lightingMode,state,lastHours)
+        sky = light(camera.position,anchor,range,lightingMode,state,lastHours)
         night = sky.night
         illumination(night,state,lastHours)
         const fog = scene.fog as T.FogExp2
@@ -220,6 +221,7 @@ async function show(district:District,survey:Blob) {
         oldRange = range
         dirty = false
       }
+      nav.doors.illuminate(sky,state)
       if (!shot) controls(camera)
       storm(state,clock.hours,motionSeconds,camera.position,anchor,night,!!shot)
       animate(motionSeconds,night,state)

@@ -1,7 +1,9 @@
 import * as T from 'three/webgpu'
 import RAPIER from '@dimforge/rapier3d-compat'
 import type { Entrance } from './entrance'
-import { furnish } from './interior'
+import { furnish, type Interior } from './interior'
+import type { Sunlight } from './light'
+import type { WorldState } from './simulation/contracts'
 import { inside, type Ring } from './world'
 
 const REACH = 2.6 // m: a few steps from the front door
@@ -32,7 +34,7 @@ export class Doors {
   private active=-1
   private near=-1
   private steps=-1
-  private room?:T.Group
+  private room?:Interior
   private open=false
   private swing=0
   private homeAxes=new T.Matrix4()
@@ -97,9 +99,10 @@ export class Doors {
 
   private release() {
     if (!this.room) return
-    this.scene.remove(this.room)
+    this.scene.remove(this.room.group)
     const materials=new Set<T.Material>()
-    this.room.traverse(obj=>{
+    this.room.group.traverse(obj=>{
+      if (obj instanceof T.SpotLight) obj.dispose()
       if (!(obj instanceof T.Mesh)) return
       obj.geometry.dispose()
       if (obj instanceof T.InstancedMesh) obj.dispose()
@@ -137,13 +140,20 @@ export class Doors {
       this.reset()
       this.active=i
       this.near=i
-      const {group,walls}=furnish(this.homes[i])
-      this.room=group
-      this.scene.add(group)
-      obstacles(this.physics,walls,this.temporary)
+      this.room=furnish(this.homes[i])
+      this.scene.add(this.room.group)
+      obstacles(this.physics,this.room.walls,this.temporary)
       this.physics.step()
     }
     this.open=!this.open
+  }
+
+  private get angle() {
+    return T.MathUtils.smoothstep(this.swing,0,1)*Math.PI/2
+  }
+
+  illuminate(sky:Sunlight,state:WorldState) {
+    this.room?.illuminate(sky,state,this.angle)
   }
 
   // Ramp up the entry steps only along the approach. Inside, do not follow the
@@ -169,7 +179,7 @@ export class Doors {
       if (!this.indoors && (x-home.origin[0])**2+(z-home.origin[1])**2>6**2) this.reset()
       else if (this.swing!==Number(this.open)) {
         this.swing=T.MathUtils.clamp(this.swing+(this.open ? dt : -dt)/OPEN_TIME,0,1)
-        this.pose(this.active,T.MathUtils.smoothstep(this.swing,0,1)*Math.PI/2)
+        this.pose(this.active,this.angle)
         if (!this.open && !this.swing && !this.indoors) this.release()
         this.physics.step()
       }

@@ -1,16 +1,18 @@
 import type { Entrance } from '../entrance'
 import type { InteriorMesh } from './mesh'
+import type { WindowPane } from './lighting'
 
 const BRASS = 0xe7b45b, IRON = 0x383c3b, LINEN = 0xffebc7
 const SPINES = [0x9e4735, 0x4c7971, 0x495d76, 0xe5b150, 0x723e46, 0x97a67a]
 
-export function windowFrame(b: InteriorMesh, home: Entrance, x: number, w: number, cloth: number, church: boolean) {
+export function windowFrame(b: InteriorMesh, home: Entrance, x: number, w: number, cloth: number, church: boolean, panes: WindowPane[]) {
   const sill = church ? 1.69 : 0.79
   const head = church ? home.height-1.82 : sill+Math.min(1.48, home.height*0.49)
   const { trim, wood, derelict } = home
   b.panel(x-w/2-0.08, x+w/2+0.08, sill-0.05, head+0.08, 0.039, wood)
   b.panel(x-w/2, x+w/2, sill, head, 0.046, derelict ? 0x373f3d : 0xb5d2d7)
   b.box(x, sill-0.045, 0.1, w+0.24, 0.09, 0.18, trim)
+  const bands: [number, number][] = []
   if (church) {
     b.triangle([x-w/2-0.08, head, 0.04], [x+w/2+0.08, head, 0.04], [x, head+0.85, 0.04], wood)
     b.triangle([x-w/2, head, 0.05], [x+w/2, head, 0.05], [x, head+0.73, 0.05], BRASS)
@@ -23,9 +25,11 @@ export function windowFrame(b: InteriorMesh, home: Entrance, x: number, w: numbe
         b.triangle([u-w*0.2,y+0.37,0.055], [u,y+0.13,0.055], [u+w*0.2,y+0.37,0.055], BRASS)
       }
       b.box(x, y, 0.068, w, 0.055, 0.04, wood)
+      bands.push([y+0.028, y+(head-sill)/4-0.028])
     }
   } else if (derelict) {
     b.box(x, sill+0.38, 0.103, w+0.22, 0.15, 0.043, 0x78604a)
+    bands.push([sill, sill+0.305], [sill+0.455, head])
   } else {
     b.box(x, head+0.09, 0.127, w+0.38, 0.044, 0.045, wood)
     for (const sign of [-1, 1]) {
@@ -33,8 +37,15 @@ export function windowFrame(b: InteriorMesh, home: Entrance, x: number, w: numbe
       b.box(x+sign*(w/2-0.08), (head+sill)/2, 0.164, 0.054, head-sill+0.15, 0.05, trim)
     }
     b.box(x, head-0.4, 0.069, w, 0.047, 0.042, trim)
+    bands.push([sill, head-0.424], [head-0.376, head])
   }
   b.box(x, (head+sill)/2, 0.07, 0.062, head-sill, 0.05, church ? wood : trim)
+  const clear = w/2-(derelict || church ? 0.02 : 0.13)
+  for (const sign of [-1,1]) {
+    const left = b.point(x+(sign<0 ? -clear : 0.031),0.046)
+    const right = b.point(x+(sign<0 ? -0.031 : clear),0.046)
+    panes.push({x:left[0], z:left[1], dx:right[0]-left[0], dz:right[1]-left[1], bands})
+  }
 }
 
 export function pendant(b: InteriorMesh, height: number, home: Entrance) {

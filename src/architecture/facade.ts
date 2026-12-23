@@ -172,14 +172,14 @@ export function facade(wall: Wall, style: Design, bottom: number, floor: number,
       const sill = balcony ? 0.16 : 0.84
       const head = 0.84 + h
       glazing(wall, style, x, y + (sill + head) / 2, w, head - sill,
-        style.shutters && spacing > w * 2.02 && !balcony, random)
+        style.shutters && spacing > w * 2.02 && !balcony, random, !level && front && bay === entrance-1)
       if (balcony) balconyRail(wall, x, y, Math.min(spacing - 0.22, 2.55), style.trim)
     }
   }
 }
 
 export function glazing(wall: Wall, style: Design, x: number, y: number, w: number,
-  h: number, shutters: boolean, random: () => number) {
+  h: number, shutters: boolean, random: () => number, besideDoor = false) {
   const { b } = wall
   const pane = GLASS[Math.floor(random() * GLASS.length)]
   const sill = y - h / 2
@@ -190,7 +190,7 @@ export function glazing(wall: Wall, style: Design, x: number, y: number, w: numb
   const frame = replaced ? 0xf6f5eb : style.trim
   const model = b.style === 'Diorama'
   b.level = 0
-  wall.glass(x, y, 0.067, w - 0.11, h - 0.12, modern ? 0x385566 : pane, random() < 0.4)
+  wall.glass(x, y, 0.067, w - 0.11, h - 0.12, modern ? 0x385566 : pane, random() < 0.4 || besideDoor)
   b.level = 1
   // Shadow reveal, pale outer casing and the sash in front of the glass.
   wall.panel(x, y, 0.033, w + 0.28, h + 0.24, frame)
@@ -323,7 +323,7 @@ function shedWall(wall: Wall, style: Design, floor: number, front: boolean, grou
       const x = width * (i + 0.5) / bays
       const y = floor + style.height - 0.95
       wall.panel(x, y, 0.034, 1.41, 0.71, style.wood)
-      wall.glass(x, y, 0.047, 1.25, 0.56, GLASS[2], false)
+      wall.glass(x, y, 0.047, 1.25, 0.56, GLASS[2], i === 0)
       if (b.derelict) b.beam(wall.at(x - 0.67, y + 0.18, 0.08), wall.at(x + 0.67, y - 0.18, 0.08), 0.07, 0.17, 0x8c704d)
       else wall.panel(x, y, 0.065, 0.057, 0.58, style.trim)
     }

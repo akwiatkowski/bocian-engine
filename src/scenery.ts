@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { instanceIndex, time, uniform, vec3 } from 'three/tsl'
+import { instanceIndex, uniform, vec3 } from 'three/tsl'
 import { TILE, type Shape, type Tile } from './batch'
 import type { District } from './generate'
 import { horizon } from './horizon'
@@ -65,11 +65,11 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
     limb:box, bud:blob, garden:blob, pumpkin:blob, track:blob, rut:box }
   const lamp = new T.MeshLambertMaterial({emissive:0xffae51,emissiveIntensity:0})
   const pane = new T.MeshStandardNodeMaterial({roughness:0.38})
-  const twilight = uniform(0)
-  // Stagger the windows over a minute. Only the occupied subset is emissive.
+  const twilight = uniform(0), clock = uniform(0)
+  // The occupied subset keeps a low hallway light when the main lights dim.
   const room = instanceIndex.toFloat().mul(2.39996)
-  const phase = time.mul(room.sin().mul(0.026).add(0.105)).add(room)
-  const occupied = phase.sin().smoothstep(-0.74,-0.68)
+  const phase = clock.mul(room.sin().mul(0.52).add(1.7)).add(room)
+  const occupied = phase.sin().smoothstep(-0.74,-0.68).mul(0.8).add(0.2)
   pane.emissiveNode = vec3(1,0.42,0.095).mul(occupied).mul(twilight)
   const spill = new T.MeshBasicMaterial({vertexColors:true,transparent:true,blending:T.AdditiveBlending,depthWrite:false,fog:false})
   const matte = new T.MeshLambertMaterial()
@@ -123,6 +123,7 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   function illumination(night:number, state:WorldState, hours=state.hours) {
     climate.light.value = (1-night*0.8)*(0.78-0.18*state.weather.cloud)
     twilight.value = night*3.1
+    clock.value = hours
     lamp.emissiveIntensity = night*3.5
     spill.visible = night > 0
     spill.opacity = night*0.52
