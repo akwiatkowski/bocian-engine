@@ -242,6 +242,9 @@ export function photoMode({renderer,scene,survey,engine,nav,style,lighting,motio
   }
   const graded = new Map<T.Camera,Lens>(), plain = new Map<T.Camera,Lens>()
   function prepare(camera:T.Camera,preview:boolean) {
+    if (button.disabled!==nav.underground.active) {
+      button.disabled=panel.hidden=nav.underground.active
+    }
     if (camera instanceof T.PerspectiveCamera) applyFocalLength(camera,preview ? null : settings.focalLength)
     if (preview) return
     const mm = camera instanceof T.PerspectiveCamera ? Math.round(camera.getFocalLength()) : 0

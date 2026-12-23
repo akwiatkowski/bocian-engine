@@ -4,13 +4,21 @@ import type { Navigation } from './navigation'
 export function exploration(nav:Navigation,district:District) {
   const action=document.querySelector<HTMLButtonElement>('#door')!
   const label=action.querySelector('span')!
+  const below=document.querySelector<HTMLButtonElement>('#below')!
+  const passage=below.querySelector('span')!
+  below.onclick=()=>nav.underground.use()
   const found=document.querySelector<HTMLElement>('#found')!
   const title=found.querySelector('span')!
   const visited=new Set<string>()
   let until=0, previous=''
   action.onclick=()=>nav.doors.toggle()
   function update(now:number) {
-    const walking=nav.mode==='walk'
+    const prompt=nav.mode==='walk' ? nav.underground.action : ''
+    if (passage.textContent!==prompt) {
+      passage.textContent=prompt
+      below.hidden=!prompt
+    }
+    const walking=nav.mode==='walk' && !nav.underground.active
     const text=walking ? nav.doors.action : ''
     if (text!==previous) {
       label.textContent=text

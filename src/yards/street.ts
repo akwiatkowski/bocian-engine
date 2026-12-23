@@ -103,6 +103,7 @@ export function woodpile(w: Wall, y: number, rng: Random) {
 }
 
 export function well(w: Wall, y: number) {
+  w.b.subsurface.push({kind:'well',x:w.start[0],z:w.start[1],yaw:w.yaw})
   const {b} = w, wood = timber(w)
   // Octagonal stone rim around an open shaft.
   for (let i=0; i<8; i++) {

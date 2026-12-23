@@ -392,19 +392,21 @@ interface ListenerView {
   target:T.Vector3
   mode:string
   doors?: {indoors:boolean}
+  underground?: {active:boolean}
 }
 
 export function soundscape(district:District,button:HTMLButtonElement,view:ListenerView) {
   let context:AudioContext|undefined
   let mix:Mixer|undefined
   let enabled = false, timer = 0
+  let below=false
   const handlers = new AbortController()
   const {signal} = handlers
   function sync() {
     button.setAttribute('aria-pressed',String(enabled))
     clearTimeout(timer)
     if (!context) return
-    if (enabled && !document.hidden) {
+    if (enabled && !below && !document.hidden) {
       void context.resume().catch(error=>{
         if (signal.aborted) return
         console.error('Unable to resume landscape sound',error)
@@ -442,7 +444,11 @@ export function soundscape(district:District,button:HTMLButtonElement,view:Liste
   window.addEventListener('pagehide',event=>{ if (!event.persisted) dispose() },{signal})
   import.meta.hot?.dispose(dispose)
   return (camera:T.Camera,state:WorldState,night:number,hours:number,voices:readonly Voice[]) => {
-    if (!enabled || document.hidden) return
+    if (below!==!!view.underground?.active) {
+      below=!!view.underground?.active
+      sync()
+    }
+    if (!enabled || below || document.hidden) return
     const inside = view.mode==='walk' && view.doors?.indoors===true
     mix?.update(camera,view.target,view.mode==='plan',inside,state,night,hours,voices)
   }

@@ -4,6 +4,7 @@ import type { District } from './generate'
 import { deckHeight } from './seasons'
 import { Doors, obstacles } from './doors'
 import { LocalColliders } from './localColliders'
+import { Underground } from './underground'
 
 const EYE = 1.68 // eye height in metres
 const RADIUS = 0.32 // pedestrian clearance, including shoulders
@@ -41,6 +42,8 @@ export class Navigation {
   private district: District
 
   readonly doors:Doors
+  readonly underground:Underground
+  private previewLook?:{yaw:number; tilt:number}
   sprinting=false
 
   constructor(canvas: HTMLCanvasElement, district: District, scene:T.Scene) {
@@ -50,15 +53,17 @@ export class Navigation {
     const {walls,trunks} = district
     obstacles(this.physics,walls)
     this.doors=new Doors(scene,this.physics,district.entrances)
+    this.underground=new Underground(district,scene,this.target,RADIUS,()=>this.usePortal())
     this.obstacles=new LocalColliders(this.physics,trunks)
     this.physics.step()
     this.visit(0)
-    window.addEventListener('keydown', e => {
+    const view=canvas.ownerDocument?.defaultView
+    view?.addEventListener('keydown', e => {
       if (e.target instanceof HTMLSelectElement || document.querySelector('dialog[open]')) return
       if (!e.metaKey && !e.ctrlKey && !e.altKey) this.keys.add(e.code)
     })
-    window.addEventListener('keyup', e => this.keys.delete(e.code))
-    window.addEventListener('blur', () => this.keys.clear())
+    view?.addEventListener('keyup', e => this.keys.delete(e.code))
+    view?.addEventListener('blur', () => this.keys.clear())
     canvas.addEventListener('pointerdown', e => canvas.setPointerCapture(e.pointerId))
     canvas.addEventListener('pointermove', e => {
       if (!canvas.hasPointerCapture(e.pointerId) && document.pointerLockElement !== canvas) return
@@ -170,6 +175,8 @@ export class Navigation {
   }
 
   pose():Pose {
+    // Serialized poses remain portable across maps/styles without this level.
+    if (this.underground.surface) return {...this.underground.surface}
     return {mode:this.mode,landmark:this.district.views[this.view].name,
       x:this.target.x,z:this.target.z,yaw:this.yaw,tilt:this.tilt,distance:this.distance,moved:this.moved}
   }
@@ -182,6 +189,18 @@ export class Navigation {
     this.yaw = pose.yaw
     this.tilt = pose.tilt
     const {x,z}=pose
+    if (fromPreview && (this.previewLook || this.underground.active)) {
+      if (this.previewLook) {
+        this.yaw=this.previewLook.yaw
+        this.tilt=this.previewLook.tilt
+        this.previewLook=undefined
+      }
+      this.walker.setTranslation({x,y:0,z})
+      this.underground.resume()
+      return
+    }
+    this.previewLook=undefined
+    this.underground.reset()
     // A lab preview may still have its flood mask installed. Return to the
     // known live position; update() validates it against the live mask.
     if (pose.mode==='walk' && !fromPreview) this.land(x,z)
@@ -192,7 +211,12 @@ export class Navigation {
   }
 
   visit(index:number,preview=false) {
-    if (!preview) this.doors.reset()
+    if (preview) this.suspendLevel()
+    else {
+      this.previewLook=undefined
+      this.underground.reset()
+      this.doors.reset()
+    }
     this.view = index
     const {target,feet,yaw,distance} = this.district.views[index]
     this.moved = false
@@ -208,8 +232,10 @@ export class Navigation {
 
   switchTo(mode:Mode) {
     if (this.mode === mode) return
+    if (this.underground.active) this.surface(false)
+    else if (!this.previewLook) this.underground.reset()
     this.doors.reset()
-    if (document.pointerLockElement) document.exitPointerLock()
+    if (typeof document!=='undefined' && document.pointerLockElement) document.exitPointerLock()
     this.mode = mode
     if (mode === 'walk') {
       if (this.moved) this.land(this.target.x,this.target.z)
@@ -236,6 +262,10 @@ export class Navigation {
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw)
     let x = (right*cos + back*sin)*scale, z = (back*cos - right*sin)*scale
     const p = this.target
+    if (this.underground.active) {
+      this.underground.move(x,z)
+      return
+    }
     if (this.mode === 'walk') {
       this.obstacles.focus(p.x,p.z)
       this.controller.computeColliderMovement(this.walker,{x,y:0,z})
@@ -254,10 +284,13 @@ export class Navigation {
   }
 
   update(dt:number,preview=false) {
-    const {x,z} = this.target
-    const floor = this.elevation(x,z,this.mode==='walk')
-    if (floor===-Infinity) this.land(x,z)
-    else this.target.y = floor
+    if (preview) this.suspendLevel()
+    if (!this.underground.active) {
+      const {x,z} = this.target
+      const floor = this.elevation(x,z,this.mode==='walk')
+      if (floor===-Infinity) this.land(x,z)
+      else this.target.y = floor
+    }
     const keys = this.keys
     const right = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'))
     const back = Number(keys.has('KeyS') || keys.has('ArrowDown')) - Number(keys.has('KeyW') || keys.has('ArrowUp'))
@@ -272,7 +305,10 @@ export class Navigation {
     if (right || back) this.pan(right,back,speed*dt*(keys.has('ShiftLeft') ? 3 : 1)/Math.hypot(right,back))
     if (keys.has('KeyQ')) this.yaw += dt
     if (keys.has('KeyE')) this.yaw -= dt
-    if (walking && !preview) this.doors.update(dt,this.target,this.yaw)
+    if (walking && !preview && !this.underground.active) {
+      this.doors.update(dt,this.target,this.yaw)
+      this.underground.locate(this.doors.indoors)
+    }
     const camera = this.mode === 'plan' ? this.parallel : this.perspective
     if (camera === this.parallel) {
       const h = this.distance*Math.tan(FOV*Math.PI/360)
@@ -282,7 +318,7 @@ export class Navigation {
     }
     camera.rotation.set(-this.tilt,this.yaw,0,'YXZ')
     camera.position.copy(this.target)
-    if (walking) camera.position.y += EYE
+    if (walking) camera.position.y += this.underground.crawling ? 0.84 : EYE
     else {
       camera.position.y += 3 // frame façades rather than their foundations
       camera.translateZ(camera === this.parallel ? 800 : this.distance)

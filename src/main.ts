@@ -171,7 +171,10 @@ async function show(district:District,survey:Blob) {
         graphicsDialog.showModal()
         break
       case 'KeyX':
-        if (nav.mode==='walk') nav.doors.toggle()
+        if (nav.mode==='walk' && !nav.underground.active) nav.doors.toggle()
+        break
+      case 'KeyU':
+        if (nav.mode==='walk') nav.underground.use()
         break
       case 'KeyR': weather.click(); break
       case 'KeyO': modes[0].click(); break
@@ -269,7 +272,12 @@ async function show(district:District,survey:Blob) {
         oldRange = range
         dirty = false
       }
-      nav.doors.illuminate(sky,state)
+      if (nav.underground.active) {
+        nav.underground.daylight=1-night
+        sound(camera,state,night,clock.hours,[])
+        renderer.render(nav.underground.scene,camera)
+      } else {
+        nav.doors.illuminate(sky,state)
       layers?.mark('landscape')
       if (!shot) controls(camera)
       storm(state,clock.hours,motionSeconds,camera.position,anchor,night,!!shot)
@@ -288,7 +296,8 @@ async function show(district:District,survey:Blob) {
         notes.observe(voices,state)
         sound(camera,state,night,clock.hours,voices)
       }
-      photo.render(camera,quality.effects,!!shot)
+        photo.render(camera,quality.effects,!!shot)
+      }
       layers?.mark('submit')
       shot?.afterRender()
       if (first) {

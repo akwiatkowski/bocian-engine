@@ -293,6 +293,7 @@ function drawCulverts(b:Batch, waterways:World['waterways'], bridges:Deck[]) {
         built.push([cx,cz])
         const deck = y+(endY-y)*t, yaw = Math.atan2(vx,vz)
         const run = halfWidth/skew+0.7, wall = width/2+0.12
+        b.subsurface.push({kind:'culvert',x:cx,z:cz,yaw,run,width})
         // Metres below deck. Terrain leaves at least 1.35 m above the
         // surveyed stream; a 0.6-0.8 m rise reaches the concrete soffit.
         b.box(cx,deck-0.58,cz,width+0.48,0.42,run*2,0x89887d,yaw)

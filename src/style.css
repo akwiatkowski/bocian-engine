@@ -36,10 +36,11 @@ svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width:
 #panorama select:hover { background: #ffffff21; }
 #panorama option { color: #fffbed; background: #142a29; }
 #dock { position: absolute; bottom: 38px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
-#door, #found { position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; }
-#door { bottom: 110px; pointer-events: auto; gap: 10px; height: 44px; padding: 6px 18px 6px 8px; }
-#door:hover { background: #193f38; }
-#door kbd { display: grid; place-items: center; background: #ffcd78; color: #173531; height: 28px; width: 28px; border-radius: 50%; font: 700 14px system-ui; }
+#actions, #found { position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+#actions { bottom: 110px; display: grid; justify-items: center; gap: 6px; }
+#actions button { pointer-events: auto; gap: 10px; height: 44px; padding: 6px 18px 6px 8px; }
+#actions button:hover { background: #193f38; }
+#actions kbd { display: grid; place-items: center; background: #ffcd78; color: #173531; height: 28px; width: 28px; border-radius: 50%; font: 700 14px system-ui; }
 #found { top: 24%; text-shadow: 0 2px 6px #08130d; text-align: center; font: 26px/1.3 Georgia,serif; }
 #found small { font-family: system-ui,sans-serif; color: #ffdf9a; }
 #tools { position: absolute; bottom: 38px; right: 30px; flex-direction: column; }
@@ -182,7 +183,7 @@ dialog label { display: grid; gap: 10px; margin-top: 24px; }
   #dock { flex-direction: column; align-items: center; bottom: 28px; gap: 5px; }
   button { padding: 0 10px; font-size: 12px; height: 34px; }
   #tools { right: 14px; bottom: 134px; }
-  #door { bottom: 141px; }
+  #actions { bottom: 141px; }
   #found { top: 36%; font-size: 22px; }
   #light button,aside button { width: 31px; height: 31px; }
   #sound, #wet { width: 41px; height: 41px; }

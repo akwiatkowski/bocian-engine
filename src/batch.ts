@@ -1,5 +1,6 @@
 import { Euler, Matrix4, Vector3 } from 'three'
 import type { Style } from './options'
+import type { Subsurface } from './subsurface'
 import type { Species, TreeSite } from './simulation/contracts'
 
 export type Vec = [number, number, number]
@@ -60,6 +61,7 @@ const along = new Vector3(), across = new Vector3(), normal = new Vector3()
 export class Batch {
   readonly derelict: boolean
   readonly chimneys: Vec[] = []
+  readonly subsurface: Subsurface[] = []
   readonly soundSites: {bells:Vec[]; homes:Vec[]} = {bells:[],homes:[]}
   readonly trees: TreeSite[] = []
   constructor(readonly style: Style) {
@@ -216,6 +218,6 @@ export class Batch {
       }
       tiles.push(tile)
     }
-    return { tiles, ground: this.surface, trunks: this.trunks.data.subarray(0, this.trunks.length) }
+    return { tiles, ground: this.surface, subsurface:this.subsurface, trunks: this.trunks.data.subarray(0, this.trunks.length) }
   }
 }

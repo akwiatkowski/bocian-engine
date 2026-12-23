@@ -195,6 +195,7 @@ export function generate(world: World, style: Style) {
 }
 export interface District {
   generationMs?: number // worker generation only; excludes fetch, decoding and first render
+  subsurface: Batch['subsurface']
   provenance: Provenance
   obstacles: Obstacle[]
   horizons: Horizons

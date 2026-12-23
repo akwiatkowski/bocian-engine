@@ -198,6 +198,7 @@ export function chapel(site: Clearing) {
 
 export function bunker(site: Clearing) {
   const {w,y,rng} = site, {b} = w
+  b.subsurface.push({kind:'bunker',x:w.start[0],z:w.start[1],yaw:w.yaw})
   const cement = 0x87887b, dark = 0x62655c
   masonry(site,0,-2.62,8,0.86,2.55,dark)
   for (const side of SIDES) {
