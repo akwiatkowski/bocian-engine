@@ -6,6 +6,7 @@ import { buildSettlement, center, nearestRoad } from './settlement'
 import { buildTerrain, type Deck, type Land, Zone } from './terrain'
 import { buildBanks } from './banks'
 import { buildYards } from './yards'
+import { trails } from './trails'
 import type { Point, World } from './world'
 
 // Viewpoints are derived from the scene. The demo has no list of town-specific coordinates.
@@ -125,6 +126,7 @@ export function generate(world: World, season: Season, style: Style) {
   buildYards(world,land,b)
   buildBanks(world,land,b)
   buildNature(world,land,b)
+  trails(world,land,b)
   for (const {footprint} of world.buildings) {
     if (footprint.length > 2) walls.push([...footprint,footprint[0]])
   }
@@ -137,7 +139,7 @@ export function generate(world: World, season: Season, style: Style) {
     else if (!(zone & Zone.Building)) landing[j*cols+i] = 1
   }
   return { ...b.finish(), lights, walls, landing, decks:land.decks, backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
-    surface:land.heights, views:viewpoints(world,land) }
+    surface:land.heights, chimneys:b.chimneys, views:viewpoints(world,land) }
 }
 export interface District {
   backdrop?: World['backdrop']
@@ -150,6 +152,7 @@ export interface District {
   ground: Ground
   tiles: Tile[]
   lights: Vec[]
+  chimneys: Vec[]
   walls: Point[][]
   trunks: Float32Array
 }

@@ -47,7 +47,7 @@ export function buildSettlement(world: World, land: Land, b: Batch) {
     b.level = 1
     b.box(x,y+2,z,0.12,4,0.12,iron)
     b.box(x,y+0.38,z,0.25,0.85,0.25,iron)
-    b.window(x,y+4.1,z,0.35,0.54,0.35,0xffebb2)
+    b.lamp(x,y+4.1,z)
     b.cone(x,y+4.5,z,0.42,0.32,iron)
     b.pool(x,y,z,6)
     b.level = 2

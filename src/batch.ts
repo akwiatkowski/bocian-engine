@@ -5,7 +5,7 @@ export type Vec = [number, number, number]
 // One small block per culling unit. Far scenery doesn't need individual draw calls per tree.
 export const TILE = 48
 export type Level = 0 | 1 | 2 | 3 | 4
-export type Shape = 'box' | 'blob' | 'cone' | 'window' | 'pool' | 'face' | 'water' | 'pavement'
+export type Shape = 'box' | 'blob' | 'cone' | 'window' | 'lamp' | 'pool' | 'face' | 'water' | 'pavement'
 export interface Tile {
   x: number
   z: number
@@ -106,6 +106,11 @@ export class Batch {
   window(x: number, y: number, z: number, w: number, h: number, d: number, color: number, yaw = 0) {
     matrix.makeRotationY(yaw)
     this.instance('window', x, y, z, w, h, d, color)
+  }
+
+  lamp(x:number, y:number, z:number) {
+    matrix.identity()
+    this.instance('lamp',x,y,z,0.35,0.54,0.35,0xffebb2)
   }
 
   pool(x: number, y: number, z: number, radius: number) {

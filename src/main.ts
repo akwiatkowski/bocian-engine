@@ -7,6 +7,7 @@ import { lighting } from './light'
 import { atmosphere, lens } from './air'
 import { options } from './options'
 import { panorama } from './panorama'
+import { life } from './life'
 
 const canvas = document.querySelector('canvas')!
 const main = document.querySelector('main')!
@@ -63,6 +64,7 @@ function show(district: District) {
     dirty = true
   }
   nav = new Navigation(canvas,district)
+  const animate = life(scene,nav,district,settings.season)
   const pose = sessionStorage.getItem('bocian-pose')
   if (pose) {
     sessionStorage.removeItem('bocian-pose')
@@ -108,16 +110,18 @@ function show(district: District) {
   const oldPosition = new T.Vector3(), oldRotation = new T.Quaternion()
   let previous = performance.now(), since = previous, count = 0, oldRange = 0
   let first = true
+  let lastFrame = 0, night = 0
   function frame(now: number) {
     const camera = nav.update(help.open ? 0 : Math.min((now-previous)/1000,0.06))
     previous = now
     const range = nav.mode === 'walk' ? 0 : nav.distance
     const anchor = nav.target
     const changed = dirty || !camera.position.equals(oldPosition) || !camera.quaternion.equals(oldRotation) || range !== oldRange
-    // A stationary diorama needs no redraw. The stats toggle keeps rendering for measurements.
-    if (changed || !stats.hidden) {
+    // Smoke and ripples need only 15 Hz while idle. Input always redraws immediately.
+    if (changed || !stats.hidden || now-lastFrame>=1000/15) {
+      lastFrame=now
       if (changed) {
-        const night = light(camera.position,anchor,range,time)
+        night = light(camera.position,anchor,range,time)
         const plan = nav.mode === 'plan'
         const fog = scene.fog as T.FogExp2
         fog.density = plan ? 0.00032 : (time===2 ? 0.0045 : 0.0028)*Math.min(1,150/Math.max(1,range))
@@ -129,6 +133,7 @@ function show(district: District) {
         oldRange = range
         dirty = false
       }
+      animate(now/1000,night,settings.wet)
       let post = lenses.get(camera)
       if (!post) {
         post = lens(renderer,scene,camera)

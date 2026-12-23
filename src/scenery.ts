@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { instanceIndex, time, uniform, vec3 } from 'three/tsl'
 import { TILE, type Ground, type Shape, type Tile } from './batch'
 import type { District } from './generate'
 import { horizon } from './horizon'
@@ -78,15 +79,23 @@ export function scenery(scene: T.Scene, district: District) {
   const fade = new Float32Array(pool.attributes.position.count*3)
   fade.set([1,1,1]) // interpolate from the lamp at the centre to zero at the rim
   pool.setAttribute('color',new T.BufferAttribute(fade,3))
-  const primitives = { box, window:box, pool, blob:new T.IcosahedronGeometry(), cone:new T.ConeGeometry(1,1,6).toNonIndexed() }
+  const primitives = { box, window:box, lamp:box, pool, blob:new T.IcosahedronGeometry(), cone:new T.ConeGeometry(1,1,6).toNonIndexed() }
   primitives.cone.computeVertexNormals()
-  const pane = new T.MeshLambertMaterial({emissive:0xffae51,emissiveIntensity:0})
+  const lamp = new T.MeshLambertMaterial({emissive:0xffae51,emissiveIntensity:0})
+  const pane = new T.MeshLambertNodeMaterial()
+  const twilight = uniform(0)
+  // Stagger the windows over a minute. Only the occupied subset is emissive;
+  // switching takes a fraction of a second and never affects street lamps.
+  const room = instanceIndex.toFloat().mul(2.39996)
+  const phase = time.mul(room.sin().mul(0.026).add(0.105)).add(room)
+  const occupied = phase.sin().smoothstep(-0.74,-0.68)
+  pane.emissiveNode = vec3(1,0.42,0.095).mul(occupied).mul(twilight)
   const spill = new T.MeshBasicMaterial({vertexColors:true,transparent:true,blending:T.AdditiveBlending,depthWrite:false,fog:false})
   const matte = new T.MeshLambertMaterial()
   const surface = new T.MeshLambertMaterial({side:T.DoubleSide, vertexColors:true})
   const lake = new T.MeshPhongMaterial({side:T.DoubleSide, vertexColors:true,shininess:54,specular:0x82b7c8})
   const pavement = new T.MeshPhongMaterial({side:T.DoubleSide,vertexColors:true,shininess:27})
-  const materials = { box:matte, cone:matte, blob:matte, face:surface, water:lake, pavement, window:pane, pool:spill }
+  const materials = { box:matte, cone:matte, blob:matte, face:surface, water:lake, pavement, window:pane, lamp, pool:spill }
   const water: T.Mesh[] = []
   const tiles = district.tiles.map(({x,z,level,parts}: Tile) => {
     const group = new T.Group()
@@ -114,7 +123,8 @@ export function scenery(scene: T.Scene, district: District) {
     // Smooth wet asphalt catches the sun and the specular streak under each lamp.
     pavement.color.setHex(wet ? 0x919ba4 : 0xffffff)
     pavement.specular.setHex(wet ? 0xacbdcf : 0x101010)
-    pane.emissiveIntensity = night*2.7
+    twilight.value = night*3.1
+    lamp.emissiveIntensity = night*3.5
     spill.visible = night > 0
     spill.opacity = night*0.52
     for (const {x,z,level,group} of tiles) {
