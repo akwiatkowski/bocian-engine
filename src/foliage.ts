@@ -15,6 +15,7 @@ import { Grid } from './land/grid'
 import { cell, type Species, type WorldState } from './simulation/contracts'
 
 export interface Stand {
+  proxy?:boolean
   shape: TreePart
   x: number
   z: number
@@ -323,7 +324,7 @@ export function vegetation(scene:T.Scene, stands:Stand[], district:District) {
     const {mesh,shape,x,z}=stand
     const {attrs,reach}=bindStand(stand,district,forest,ground,plants.cols,plants.rows)
     mesh.material=material(shape==='limb' || shape==='bud' ? shape : 'coarse')
-    if (shape!=='limb' && shape!=='bud') crowns.push({shape,x,z,mesh,attrs,reach})
+    if (!stand.proxy && shape!=='limb' && shape!=='bud') crowns.push({shape,x,z,mesh,attrs,reach})
   }
   const detail=crownDetail(scene,crowns,material,forest)
   const grove=new T.Group()

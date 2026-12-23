@@ -3,6 +3,7 @@ import { instanceIndex, uniform, vec3 } from 'three/tsl'
 import { TILE, type Shape, type Tile } from './batch'
 import type { District } from './generate'
 import { horizon } from './horizon'
+import { hierarchy } from './hierarchy'
 import { reflection } from './reflection'
 import { vegetation, type Stand } from './foliage'
 import type { Quality } from './quality'
@@ -84,7 +85,10 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   const wires: {mesh:T.InstancedMesh; beams:Float32Array}[] = []
   const circuits: {x:number; z:number; mesh:T.Mesh; material:T.Material}[] = []
   const water: T.Mesh[] = []
-  const tiles = district.tiles.map(({x,z,level,parts,sites}: Tile) => {
+  const blocks=hierarchy(scene)
+  const tiles:{x:number; z:number; level:Tile['level']; group:T.Group}[]=[]
+  for (const tile of district.tiles) {
+    const {x,z,level,parts,sites}=tile
     const group = new T.Group()
     for (const shape of Object.keys(parts) as Shape[]) {
       const data = parts[shape]!, material = materials[shape]
@@ -95,13 +99,13 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
       if (shape==='lamp' || shape==='window' || shape==='pool') circuits.push({x,z,mesh,material})
       if (shape==='wire' && mesh instanceof T.InstancedMesh) wires.push({mesh,beams:data})
       if (mesh instanceof T.InstancedMesh && (shape==='leaves' || shape==='needles' || shape==='spruce' || shape==='limb' || shape==='bud')) {
-        stands.push({shape,x,z,mesh,sites:sites![shape]!})
+        stands.push({shape,x,z,mesh,sites:sites![shape]!,proxy:tile.layer==='proxy'})
       }
       group.add(mesh)
     }
-    scene.add(group)
-    return {x,z,level,group}
-  })
+    blocks.attach(tile,group)
+    if (level!==0) tiles.push({x,z,level,group})
+  }
   const moonlight=new T.Vector4(0,0,0,0)
   const reflect = reflection(scene,water,moonlight)
   const canopy = vegetation(scene,stands,district)
@@ -143,12 +147,13 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   }
   function detail(camera:T.Camera, eye:T.Vector3, altitude:number, state:WorldState, quality:Quality) {
     reflect(eye,quality.reflections,state)
+    blocks.update(eye,altitude)
     canopy(camera,eye,altitude,quality,state)
     crops(state,camera.position)
     shore(state,camera.position)
     for (const {x,z,level,group} of tiles) {
       const d = (eye.x-x)**2 + (eye.z-z)**2 + altitude*altitude
-      group.visible = level === 0 || (level === 1 && d < middle*middle) || (level === 2 && d < near*near)
+      group.visible = (level === 1 && d < middle*middle) || (level === 2 && d < near*near)
         || (level === 3 && d >= middle*middle) || (level === 4 && d >= near*near && d < middle*middle)
     }
   }

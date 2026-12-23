@@ -79,8 +79,25 @@ export function buildBuildings(world: World, land: Land, b: Batch, buildings: Bu
       wallsXZ.push([front.point(u+width/2,0), ...ring.slice(index+1), ...ring.slice(0,index+1), front.point(u-width/2,0)])
       land.reservePath(origin,front.point(u,porch+2.6),width/2+0.45)
     } else wallsXZ.push([...ring,ring[0]])
+    // Keep landmarks and long halls intact. A recessed wall lets the distant
+    // window cards remain visible without rebuilding their openings.
+    const simplify=!style.church && span.length<48
+    if (simplify) {
+      b.anchorX=x
+      b.anchorZ=z
+      b.level=0
+      b.layer='proxy'
+      for (const w of walls) {
+        const top=floor+style.height
+        b.quad(w.at(0,low-0.54,-0.025),w.at(w.width,low-0.54,-0.025),
+          w.at(w.width,top,-0.025),w.at(0,top,-0.025),style.wall)
+      }
+      b.layer='detail'
+    }
     for (const wall of walls) facade(wall, style, low - 0.54, floor, wall === front, land.height, variation, porch)
+    if (simplify) b.layer='skyline'
     roof(walls, ring, span, style, floor + style.height, front, variation)
+    b.layer='local'
     if (style.church) church(walls, front, style, floor, land.height)
     approach(front, style, land, world, porch)
     // Locate sounds on the facade even in scenes without walkable interiors.

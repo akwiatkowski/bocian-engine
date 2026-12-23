@@ -297,6 +297,11 @@ function growTree(b: Batch, land: Land, x: number, y: number, z: number, species
   ground.colors[p] = rgb - ((rgb >>> 2) & 0x3f3f3f)
   // The foot, bark markings and roots must turn over with the crown.
   const tree = dead ? undefined : b.tree(x, z, species.kind, height, radius, top, 0)
+  if (tree) {
+    b.anchorX=x
+    b.anchorZ=z
+    b.layer='detail'
+  }
   b.level = 0
   b.beam([x, y - 0.2, z], knee, trunk * 1.65, trunk * 1.52, bark, tree)
   b.beam(knee, top, trunk * 1.21, trunk * 1.16, bark, tree)
@@ -331,8 +336,17 @@ function growTree(b: Batch, land: Land, x: number, y: number, z: number, species
     b.beam(knee, [knee[0] - dz * radius * 0.45, knee[1] - 0.34, knee[2] + dx * radius * 0.45], trunk * 0.41, trunk * 0.42, bark, tree)
   }
   b.trees[tree.id].offsetDays = Math.floor(rand() * 13) - 6
-  if (species === SPRUCE) spruce(b, tree, crown, radius, yaw, rand)
-  else spreadingCrown(b, tree, species, crown, radius, yaw, trunk, rand)
+  const colour=species===SPRUCE ? spruce(b,tree,crown,radius,yaw,rand)
+    : spreadingCrown(b,tree,species,crown,radius,yaw,trunk,rand)
+  // Parent stands keep the same site IDs for wind, season and mortality.
+  // One trunk and one silhouette replace the articulated limb/crown cluster.
+  b.level=0
+  b.layer='proxy'
+  b.beam([x,y-0.2,z],top,trunk*1.6,trunk*1.6,bark,tree)
+  if (species===SPRUCE) b.cone(top[0],y+height-crown/2,top[2],radius*1.2,crown,colour,yaw,'spruce',tree)
+  else b.blob(top[0],y+height-crown/2,top[2],radius*1.24,crown/2,radius*1.15,colour,yaw,
+    species===PINE ? 'needles' : 'leaves',tree)
+  b.layer='local'
   return b.trees[tree.id]
 }
 
@@ -359,6 +373,7 @@ function spruce(b: Batch, tree: Crown, crown: number, radius: number, yaw: numbe
       b.beam(tree.fork, [u, h, v], size * 0.05, size * 0.05, SPRUCE.bark, tree)
     }
   }
+  return leaf
 }
 
 function spreadingCrown(b: Batch, tree: Crown, species: Species, crown: number, radius: number, yaw: number, trunk: number, rand: Random) {
@@ -404,6 +419,7 @@ function spreadingCrown(b: Batch, tree: Crown, species: Species, crown: number, 
       b.blob(...shoot, width * 0.62, crown * depth * 0.58, width * 0.63, i ? sun : leaf, -angle, kind, tree)
     }
   }
+  return leaf
 }
 
 function fallenLog(b: Batch, land: Land, x: number, y: number, z: number, endX: number, endY: number, endZ: number, yaw: number, rand: Random) {

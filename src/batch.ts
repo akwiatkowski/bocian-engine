@@ -6,6 +6,9 @@ import type { Species, TreeSite } from './simulation/contracts'
 export type Vec = [number, number, number]
 // One small block per culling unit. Far scenery doesn't need individual draw calls per tree.
 export const TILE = 48
+// A parent covers 3x3 tiles. Shared roof planes retain the exact skyline.
+export const BLOCK = TILE*3
+type Layer = 'local' | 'detail' | 'proxy' | 'skyline'
 export type Level = 0 | 1 | 2 | 3 | 4
 export type Canopy = 'leaves' | 'needles' | 'spruce'
 export type TreePart = Canopy | 'limb' | 'bud'
@@ -15,6 +18,7 @@ export interface Crown { id: number; fork: Vec }
 export enum Cover { Grass, Sedge, Reed, Flower, Fern, Lily, WaterFlower, Moss, Mushroom, Litter }
 export const COVER_STRIDE = 9
 export interface Tile {
+  layer?: Layer
   x: number
   z: number
   level: Level
@@ -48,6 +52,7 @@ class Buffer {
 }
 
 type Bucket = {
+  layer: Layer
   x: number; z: number; level: Level
   parts: Partial<Record<Shape, Buffer>>
   sites?: Partial<Record<TreePart, Buffer>>
@@ -68,17 +73,25 @@ export class Batch {
     this.derelict = style === 'Abandoned' || style === 'Rewilded'
   }
   level: Level = 0
+  layer:Layer='local'
+  anchorX=0
+  anchorZ=0
   private buckets = new Map<number, Bucket>()
   private trunks = new Buffer()
   surface!: Ground
 
   private bucket(x: number, z: number) {
-    const i = Math.floor(x / TILE), j = Math.floor(z / TILE)
-    // Pack signed tile indices and LOD into one integer; tiles are local to the cell.
-    const id = (i * 65536 + j) * 5 + this.level
+    // Anchor the entire tree or building to one parent even across seams.
+    // Fine trim already vanishes before a parent can switch.
+    const layer=this.level===0 ? this.layer : 'local'
+    const step=layer==='skyline' || layer==='proxy' ? BLOCK : TILE
+    const i=Math.floor((layer==='local' ? x : this.anchorX)/step)
+    const j=Math.floor((layer==='local' ? z : this.anchorZ)/step)
+    const slot=layer==='local' ? this.level : layer==='detail' ? 5 : layer==='proxy' ? 6 : 7
+    const id=(i*65536+j)*8+slot
     let bucket = this.buckets.get(id)
     if (!bucket) {
-      bucket = { x: (i + 0.5) * TILE, z: (j + 0.5) * TILE, level: this.level, parts: {} }
+      bucket = { x:(i+0.5)*step, z:(j+0.5)*step, layer, level:this.level, parts:{} }
       this.buckets.set(id, bucket)
     }
     return bucket
@@ -212,8 +225,8 @@ export class Batch {
 
   finish() {
     const tiles: Tile[] = []
-    for (const {x, z, level, parts, sites, cover} of this.buckets.values()) {
-      const tile: Tile = { x, z, level, parts: {} }
+    for (const {x, z, level, layer, parts, sites, cover} of this.buckets.values()) {
+      const tile: Tile = { x, z, level, layer, parts: {} }
       if (cover) tile.cover = cover.data.subarray(0, cover.length)
       if (sites) {
         tile.sites = {}
