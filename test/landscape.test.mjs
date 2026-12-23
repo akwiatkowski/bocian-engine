@@ -42,3 +42,50 @@ test('ice opens a route onto the pond, but not across the running channel',()=>{
   assert.equal(winter.landing[pond],1)
   assert.equal(winter.landing[stream],2)
 })
+
+// The second OSM way is reversed. Its joint must be a point on one smooth
+// curve, not a sharp corner or a terminus for a short train.
+const railway = {...stand, forests:[], water:[], waterways:[], rails:[
+  {electrified:true, path:[[-60,0],[0,16]]},
+  {electrified:true, path:[[60,0],[0,16]]},
+]}
+test('running rails meet tangentially and the train follows the bend through the way boundary',async()=>{
+  const district = generate(railway,'summer','European')
+  assert.equal(district.routes.length,1)
+  const {points} = district.routes[0]
+  assert.equal(points[0],-50)
+  assert.equal(points.at(-3),50)
+  const apex = points.findIndex((x,i)=>i%3===0 && x===0)
+  assert.equal(points[apex+2],16)
+  for (const i of [apex-3,apex+3]) {
+    const slope = (points[i+2]-16)/points[i]
+    assert.ok(Math.abs(slope)<0.04,`kink at the summit: ${slope}`)
+  }
+  const {railTraffic} = await vite.ssrLoadModule('/src/trains.ts')
+  const {Scene} = await import('three/webgpu')
+  const drive = railTraffic(new Scene(),district)
+  const view = district.views.find(v=>v.moving)
+  drive(0)
+  const [x,z] = view.target
+  drive(5)
+  assert.ok(view.target[0]>x && view.target[1]<z,'cab should advance around the curve')
+  for (let t=6; t<60; t++) {
+    drive(t)
+    assert.ok(Math.abs(view.target[0])<50 && view.target[1]>0,'turnback must stay on the visible line')
+  }
+})
+
+test('no electric service across an unpowered gap or an off-map excursion',()=>{
+  const rails = [
+    {electrified:true,path:[[-50,-25],[80,-25],[80,25],[50,25],[0,25]]},
+    {electrified:false,path:[[0,25],[-50,25]]},
+  ]
+  const district = generate({...railway,rails},'summer','European')
+  assert.equal(district.routes.length,2)
+  for (const {points} of district.routes) {
+    for (let i=2; i<points.length; i+=3) {
+      assert.equal(Math.sign(points[i]),Math.sign(points[2]))
+      if (points[i]>0) assert.ok(points[i-2]>=0)
+    }
+  }
+})

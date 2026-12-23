@@ -12,6 +12,7 @@ import type { Point, World } from './world'
 // Viewpoints are derived from the scene. The demo has no list of town-specific coordinates.
 interface View {
   name: string
+  moving?: boolean
   target: Point
   feet: Point
   yaw: number
@@ -140,7 +141,7 @@ export function generate(world: World, season: Season, style: Style) {
   }
   return { ...b.finish(), walls, landing, decks:land.decks, backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
     lights:b.derelict ? [] : lights, chimneys:b.derelict ? [] : b.chimneys,
-    surface:land.heights, views:viewpoints(world,land) }
+    surface:land.heights, routes:land.routes, views:viewpoints(world,land) }
 }
 export interface District {
   backdrop?: World['backdrop']
@@ -150,6 +151,7 @@ export interface District {
   surface: Float32Array
   landing: Uint8Array
   decks: Deck[]
+  routes: Land['routes']
   ground: Ground
   tiles: Tile[]
   lights: Vec[]

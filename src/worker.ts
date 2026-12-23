@@ -17,6 +17,7 @@ async function build(url: string, search: string) {
   const district = generate(JSON.parse(text),season,style)
   const buffers = new Set<ArrayBufferLike>([district.landing.buffer, district.surface.buffer, district.ground.colors.buffer,
     district.ground.heights.buffer, district.trunks.buffer])
+  for (const route of district.routes) buffers.add(route.points.buffer)
   for (const tile of district.tiles) {
     for (const data of Object.values(tile.parts)) buffers.add(data.buffer)
   }

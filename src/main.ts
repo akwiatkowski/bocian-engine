@@ -8,6 +8,7 @@ import { atmosphere, lens } from './air'
 import { options } from './options'
 import { panorama } from './panorama'
 import { life } from './life'
+import { railTraffic } from './trains'
 import { graphics } from './quality'
 
 const canvas = document.querySelector('canvas')!
@@ -68,6 +69,7 @@ function show(district: District) {
     weather.setAttribute('aria-pressed',String(settings.wet))
     dirty = true
   }
+  const drive = railTraffic(scene,district)
   nav = new Navigation(canvas,district)
   const animate = life(scene,nav,district,settings.season)
   const pose = sessionStorage.getItem('bocian-pose')
@@ -121,6 +123,7 @@ function show(district: District) {
   let first = true
   let lastFrame = 0, night = 0
   function frame(now: number) {
+    drive(now/1000)
     const camera = nav.update(help.open || graphicsDialog.open ? 0 : Math.min((now-previous)/1000,0.06))
     previous = now
     const range = nav.mode === 'walk' ? 0 : nav.distance

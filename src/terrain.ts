@@ -2,6 +2,7 @@ import type { Batch, Vec } from './batch'
 import { random, type Height, type Point, type World } from './world'
 import { Grid, Zone, clamp } from './land/grid'
 import { buildTransport } from './land/transport'
+import { smoothRails, type TrainRoute } from './land/rail'
 import { frozenWater, iceSheet, seasonalGround } from './seasons'
 
 export { Zone }
@@ -19,6 +20,7 @@ export interface Land {
   reservePath: (a: Point, b: Point, radius: number) => void
   reserveBuilding: (a: Point, b: Point, radius: number) => void
   decks: Deck[]
+  routes: TrainRoute[]
   deck: (a: Point, c: Point, halfWidth: number, y: number) => void
 }
 
@@ -34,6 +36,7 @@ const BANK = 18
 export function buildTerrain(world: World, b: Batch): Land {
   const { cols, rows, resolution, heights: dem } = world.terrain
   const grid = new Grid(cols, rows, resolution)
+  world = {...world, rails:smoothRails(world.rails,grid)}
   const grade = Float32Array.from(dem)
   const scratch = new Float32Array(grid.length)
   // The source DEM is quantised in whole metres. Filter the steps, then take a
@@ -125,13 +128,13 @@ export function buildTerrain(world: World, b: Batch): Land {
     iceSheet(b,grid,level,ice)
     for (let i=0; i<ice.length; i++) if (ice[i]) heights[i] = Math.max(heights[i],level[i]+0.052)
   }
-  buildTransport(world, b, grid, grid.sample(grade), grid.sample(shore), zone, heights)
+  const routes = buildTransport(world, b, grid, grid.sample(grade), grid.sample(shore), zone, heights)
   const decks: Deck[] = []
   function deck(start: Point, end: Point, halfWidth: number, y: number) {
     decks.push({start,end,halfWidth,y})
     reservePath(start,end,halfWidth)
   }
-  return { height:grid.sample(heights), heights, ice, zone, reservePath, reserveBuilding, decks, deck }
+  return { height:grid.sample(heights), heights, ice, zone, reservePath, reserveBuilding, decks, deck, routes }
 }
 
 function mapZones(world: World, terrain: Grid, bankDistance: Height) {

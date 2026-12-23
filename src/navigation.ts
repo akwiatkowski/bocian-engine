@@ -150,6 +150,7 @@ export class Navigation {
     this.distance = distance
     this.yaw = yaw
     this.tilt = this.mode === 'walk' ? 0.07 : this.mode === 'plan' ? Math.atan(Math.SQRT1_2) : 0.56
+    if (this.mode==='orbit' && this.district.views[index].moving) this.tilt = 0.24 // low three-quarter view of the cab
     if (this.mode === 'walk') {
       this.land(...feet)
       if (Math.hypot(target[0]-feet[0],target[1]-feet[1])>1) this.yaw = Math.atan2(feet[0]-target[0],feet[1]-target[1])
@@ -209,6 +210,11 @@ export class Navigation {
     const right = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'))
     const back = Number(keys.has('KeyS') || keys.has('ArrowDown')) - Number(keys.has('KeyW') || keys.has('ArrowUp'))
     const walking = this.mode === 'walk'
+    const view = this.district.views[this.view]
+    if (view.moving && !walking && !this.moved) {
+      const [x,z] = view.target
+      this.target.set(x,this.height(x,z)+2,z) // frame the train at window height (m)
+    }
     const speed = walking ? WALK : this.distance*0.55
     if (right || back) this.pan(right,back,speed*dt*(keys.has('ShiftLeft') ? 3 : 1)/Math.hypot(right,back))
     if (keys.has('KeyQ')) this.yaw += dt

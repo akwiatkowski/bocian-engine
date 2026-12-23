@@ -55,7 +55,7 @@ form button { font-size: 23px; }
 dl { display: grid; grid-template-columns: auto auto; row-gap: 12px; }
 dd { margin: 0; text-align: right; color: #ffcd78; }
 label { display: grid; gap: 10px; margin-top: 24px; }
-@media (max-width: 850px) {
+@media (max-width: 1000px) {
   header { padding: 16px; } h1 { font-size: 27px; } #title img { width: 46px; }
   #dock { flex-direction: column; align-items: center; bottom: 28px; gap: 5px; }
   button { padding: 0 10px; font-size: 12px; height: 34px; }

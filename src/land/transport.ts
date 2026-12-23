@@ -2,6 +2,7 @@ import { ShapeUtils, Vector2 } from 'three'
 import type { Batch, Vec } from '../batch'
 import { random, type Height, type Point, type Ring, type World } from '../world'
 import { Grid, Zone } from './grid'
+import { CONTACT_HEIGHT, HEAD_WIDTH, RAIL_OFFSET, RAIL_TOP, trainRoutes } from './rail'
 
 const PAVING = {
   asphalt: 0x757675, concrete: 0xaba99f, paint: 0xe9e5d1, gravel: 0xb9a689,
@@ -9,7 +10,6 @@ const PAVING = {
   steel: 0x66696b, rail: 0xb1b1a8, timber: 0x675342, ballast: 0x857f77,
 }
 const PLATFORM = 0.83
-const RAIL_OFFSET = 0.75
 
 export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height, shore: Height, zone: Height, heights: Float32Array) {
   const heritage = b.style==='Heritage', reclaimed = b.style==='Rewilded'
@@ -112,8 +112,17 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
       }
     }
   }
+  const runs: {points:number[]; length:number}[] = []
   for (const { path, electrified } of world.rails) {
+    const powered = electrified && !heritage
+    const visible: Section[][] = []
     spans(grid, grade, path, 2.7, (a, c) => {
+      // A way can leave and re-enter the scene. Do not bridge the gap with a train or wire.
+      if (powered) {
+        const run = visible.at(-1)
+        if (!run || a.distance - run.at(-1)!.distance > 0.001) visible.push([a,c])
+        else run.push(c)
+      }
       b.level = 0
       const crossing = (zone((a.x + c.x) / 2, (a.z + c.z) / 2) & Zone.Road) !== 0
       const bridge = atWater(shore, a, 2) || atWater(shore, c, 2)
@@ -123,10 +132,11 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
         const outer = 2.03 * side, inner = 1.45 * side
         b.quad(a.point(inner, bed), c.point(inner, bed), c.point(outer, 0), a.point(outer, 0), PAVING.ballast)
         const rail = RAIL_OFFSET * side
-        b.beam(a.point(rail, 0.218), c.point(rail, 0.218), 0.087, 0.112, PAVING.steel)
-        b.level = 1
-        b.beam(a.point(rail, 0.28), c.point(rail, 0.28), 0.084, 0.022, PAVING.rail)
-        b.level = 0
+        // Shared section edges give each swept rail a continuous polished head on bends.
+        const left = rail-HEAD_WIDTH/2, right = rail+HEAD_WIDTH/2
+        b.beam(a.point(rail,0.224), c.point(rail,0.224), HEAD_WIDTH, 0.132, PAVING.steel)
+        b.quad(a.point(left,RAIL_TOP),a.point(right,RAIL_TOP),
+          c.point(right,RAIL_TOP),c.point(left,RAIL_TOP),PAVING.rail)
       }
       if (bridge) drawBridge(b, a, c, 2.04, 0.01)
       if (!crossing) {
@@ -139,7 +149,14 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
         }
       }
     })
-    if (electrified && !heritage) drawOverhead(b, grid, path, grade, zone)
+    for (const sections of visible) {
+      drawOverhead(b,sections,zone)
+      if (b.derelict) continue
+      const length = sections.at(-1)!.distance - sections[0].distance
+      const points: number[] = []
+      for (const section of sections) points.push(...section.point(0,RAIL_TOP))
+      runs.push({points,length})
+    }
   }
   for (const { area, path } of world.platforms) {
     drawPlatform(b, grid, grade, path, area)
@@ -152,6 +169,7 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
     else grid.stroke(path, 1.6, raise)
   }
   b.level = 0
+  return trainRoutes(runs,world.stations)
 }
 
 // A cross-section shared by adjacent strips. The bisector at each bend keeps
@@ -237,32 +255,73 @@ function drawBridge(b: Batch, a: Section, c: Section, half: number, top: number)
   }
 }
 
-function drawOverhead(b: Batch, grid: Grid, path: Ring, grade: Height, zone: Height) {
-  let previous = -Infinity
-  spans(grid, grade, path, 43, (a, c) => {
-    b.level = 1
-    b.beam(a.point(0, 5.85), c.point(0, 5.85), 0.037, 0.037, 0x403f3c)
-    const start = a.point(0, 6.94), end = c.point(0, 6.94)
-    const mid: Vec = [(a.x + c.x) / 2, (start[1] + end[1]) / 2 - 0.52, (a.z + c.z) / 2]
-    b.beam(start, mid, 0.035, 0.035, 0x524f49)
-    b.beam(mid, end, 0.035, 0.035, 0x524f49)
-    b.box(mid[0], mid[1] - 0.29, mid[2], 0.031, 0.58, 0.031, 0x524f49)
-    if (a.distance - previous < 27) return
-    for (const side of [3.28, -3.28, 5.5, -5.5, 8.6, -8.6]) {
-      const [x, y, z] = a.point(side, 0)
-      if (zone(x, z) & (Zone.Road | Zone.Rail | Zone.Water | Zone.Building)) continue
-      previous = a.distance
+// Model choices in metres, scaled to the spans of Polish 3 kV lines. Stagger
+// spreads contact across the collector shoe instead of wearing one groove.
+const MAST_SPACING = 42, STAGGER = 0.18, SYSTEM_HEIGHT = 1.35, SAG = 0.46
+const CONTACT = RAIL_TOP + CONTACT_HEIGHT
+const WIRE = 0x383633
+
+function drawOverhead(b: Batch, sections: Section[], zone: Height) {
+  let start = 0, offset = STAGGER
+  drawMast(b,sections[0],offset,zone)
+  for (let i=1; i<sections.length; i++) {
+    const length = sections[i].distance-sections[start].distance
+    if (i !== sections.length-1) {
+      if (length < MAST_SPACING || !drawMast(b,sections[i],-offset,zone)) continue
+    } else if (length >= MAST_SPACING/2) drawMast(b,sections[i],-offset,zone)
+    // The contact wire stays level relative to the rails. Only the messenger
+    // sags (parabolic small-sag approximation, CIGRE Technical Brochure 324).
+    let contact = sections[start].point(offset,CONTACT)
+    let messenger = sections[start].point(offset,CONTACT+SYSTEM_HEIGHT)
+    let lastDrop = sections[start].distance
+    for (let j=start+1; j<=i; j++) {
+      const section = sections[j]
+      const t = (section.distance-sections[start].distance)/length
+      const x = offset*(1-2*t)
+      const lower = section.point(x,CONTACT)
+      const upper = section.point(x,CONTACT+SYSTEM_HEIGHT-4*SAG*t*(1-t))
       b.level = 0
-      b.box(x, y + 3.62, z, 0.19, 7.6, 0.22, 0x838981)
-      b.beam(a.point(side, 6.78), a.point(0, 6.94), 0.085, 0.092, PAVING.steel)
+      b.beam(contact,lower,0.041,0.041,WIRE)
       b.level = 1
-      b.beam(a.point(side, 5.06), a.point(0, 6.94), 0.07, 0.07, PAVING.steel)
-      b.beam(a.point(0, 6.94), a.point(0, 5.85), 0.052, 0.052, 0x464e4a)
-      b.box(x, y + 0.32, z, 0.44, 0.78, 0.44, PAVING.concrete)
-      b.box(x, y + 2.2, z, 0.22, 0.32, 0.25, PAVING.rumble)
-      break
+      b.beam(messenger,upper,0.035,0.035,WIRE)
+      if (section.distance-lastDrop >= 5 || j === i) { // m, dropper interval
+        b.beam(upper,lower,0.026,0.026,WIRE)
+        lastDrop = section.distance
+      }
+      contact = lower
+      messenger = upper
     }
-  })
+    start = i
+    offset = -offset
+  }
+}
+
+function drawMast(b: Batch, section: Section, offset: number, zone: Height) {
+  // Try the outer verge first, then reach across neighbouring tracks or an island platform.
+  for (const side of [3.4,-3.4,5.5,-5.5,8.6,-8.6,12,-12,16,-16]) {
+    const [x,y,z] = section.point(side,0)
+    if (zone(x,z) & (Zone.Road | Zone.Rail | Zone.Water | Zone.Building)) continue
+    const top = section.point(offset,CONTACT+SYSTEM_HEIGHT)
+    const wire = section.point(offset,CONTACT)
+    const arm: Vec = [x,top[1]+0.12,z]
+    const brace: Vec = [x,wire[1]-0.45,z]
+    const height = arm[1]-y+0.38
+    b.level = 0
+    b.box(x,y+height/2,z,0.22,height,0.24,0x758281)
+    b.box(x,y+0.32,z,0.48,0.82,0.48,PAVING.concrete)
+    b.beam(arm,top,0.10,0.11,PAVING.steel)
+    b.beam(brace,top,0.075,0.075,PAVING.steel)
+    b.level = 1
+    b.beam(top,wire,0.052,0.052,WIRE)
+    b.beam([x,wire[1]+0.34,z],wire,0.064,0.064,PAVING.steel)
+    b.box(x,y+2.2,z,0.25,0.32,0.27,PAVING.rumble)
+    for (const joint of [arm,brace]) {
+      const end: Vec = [x+(top[0]-x)*0.12,joint[1]+(top[1]-joint[1])*0.12,z+(top[2]-z)*0.12]
+      b.beam(joint,end,0.18,0.18,0x704232)
+    }
+    return true
+  }
+  return false
 }
 
 function drawPlatform(b: Batch, grid: Grid, grade: Height, path: Ring, area: boolean) {
