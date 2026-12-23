@@ -58,5 +58,5 @@ export function exposure(grid:Environment) {
     }
     if (changed) raster.needsUpdate = true
   }
-  return {finish,solid,garden,pumpkin,track,rut,light,update}
+  return {finish,solid,garden,pumpkin,track,rut,light,update,raster}
 }

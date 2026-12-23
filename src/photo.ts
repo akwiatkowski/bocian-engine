@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { lens, type Lens } from './air'
 import type { Navigation } from './navigation'
 import type { Style } from './options'
+import { resources } from './resources'
 import { calendar } from './simulation/calendar'
 import type { LiveClock } from './simulation/live'
 import { checkPostcard, postcardURL, privateSurvey, shareLink, type Optics, type Postcard } from './postcard'
@@ -241,6 +242,7 @@ export function photoMode({renderer,scene,survey,engine,nav,style,lighting,motio
     }
   }
   const graded = new Map<T.Camera,Lens>(), plain = new Map<T.Camera,Lens>()
+  resources(scene).own({dispose() { graded.clear(); plain.clear() }})
   function prepare(camera:T.Camera,preview:boolean) {
     if (button.disabled!==nav.underground.active) {
       button.disabled=panel.hidden=nav.underground.active
@@ -264,7 +266,7 @@ export function photoMode({renderer,scene,survey,engine,nav,style,lighting,motio
         post = lens(renderer,scene,camera,effects)
         lenses.set(camera,post)
       }
-      post(ev,settings.focus,blur)
+      post(ev,settings.focus,blur).render()
     } else renderer.render(scene,camera)
     // Capture before the browser discards the drawing buffer. Controls, stats
     // and inspector are DOM siblings, never pixels in this canvas.

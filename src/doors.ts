@@ -3,6 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import type { Entrance } from './entrance'
 import { furnish, type Interior } from './interior'
 import type { Sunlight } from './light'
+import { releaseResources, resources } from './resources'
 import type { WorldState } from './simulation/contracts'
 import { inside, type Ring } from './world'
 import { Windows } from './windows'
@@ -104,7 +105,7 @@ export class Doors {
   private furnish(index:number) {
     this.active=index
     this.room=furnish(this.homes[index])
-    this.scene.add(this.room.group)
+    resources(this.scene).attach(this.room.group)
     this.windows.showCards(index,false)
     this.preview=true
   }
@@ -118,17 +119,7 @@ export class Doors {
     if (!this.room) return
     this.windows.showCards(this.active,true)
     this.preview=false
-    this.scene.remove(this.room.group)
-    const materials=new Set<T.Material>()
-    this.room.group.traverse(obj=>{
-      if (obj instanceof T.SpotLight) obj.dispose()
-      if (!(obj instanceof T.Mesh)) return
-      obj.geometry.dispose()
-      if (obj instanceof T.InstancedMesh) obj.dispose()
-      if (Array.isArray(obj.material)) for (const material of obj.material) materials.add(material)
-      else materials.add(obj.material)
-    })
-    for (const material of materials) material.dispose()
+    releaseResources(this.room.group)
     this.removeFurnitureColliders()
     this.room=undefined
     this.active=-1

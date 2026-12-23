@@ -5,6 +5,7 @@ import type { District } from './generate'
 import { horizon } from './horizon'
 import { hierarchy } from './hierarchy'
 import { reflection } from './reflection'
+import { resources } from './resources'
 import { vegetation, type Stand } from './foliage'
 import type { Quality } from './quality'
 import { surfaces } from './surfaces'
@@ -75,6 +76,8 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   const spill = new T.MeshBasicMaterial({vertexColors:true,transparent:true,blending:T.AdditiveBlending,depthWrite:false,fog:false})
   const matte = new T.MeshLambertMaterial()
   const dark = new T.MeshLambertMaterial({color:0x54605c})
+  // An outage can leave either side of the circuit off the scene graph.
+  resources(scene).own(dark,lamp,pane,climate.raster)
   const wire = new T.MeshPhongMaterial({shininess:48})
   const pavement = new T.MeshPhongMaterial({side:T.DoubleSide,vertexColors:true,shininess:27})
   const vehicle=new T.MeshBasicMaterial()

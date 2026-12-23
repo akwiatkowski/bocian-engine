@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { mix, positionLocal, texture, uniform, varying, vec2, vec3 } from 'three/tsl'
+import { resources } from './resources'
 import type { Environment } from './simulation/contracts'
 import { random } from './world'
 
@@ -137,6 +138,7 @@ export function skyDome() {
   const material = new T.MeshBasicNodeMaterial({side:T.BackSide,fog:false,depthWrite:false})
   material.colorNode = mix(background,low.mul(vec3(0.3,0.39,0.51)),rain).add(vec3(0.27,0.097,0.026).mul(halo))
   const dome = new T.Mesh(new T.SphereGeometry(1300,112,64),material)
+  resources(dome).own(noise,weather)
 
   function updateWeather(env:Environment) {
     if (!weather.image.data) {

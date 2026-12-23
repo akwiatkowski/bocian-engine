@@ -63,13 +63,17 @@ export class InteriorMesh {
     this.vertex(r, b, back, 0.42); this.vertex(l, b, back, 0.42)
   }
 
-  finish() {
+  geometry() {
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position', new T.Float32BufferAttribute(this.positions, 3))
     geometry.setAttribute('color', new T.Float32BufferAttribute(this.colors, 3))
     geometry.setIndex(this.indices)
     // The contact-shadow pass reads normals even for unlit materials.
     geometry.computeVertexNormals()
-    return new T.Mesh(geometry, new T.MeshBasicMaterial({ vertexColors: true }))
+    return geometry
+  }
+
+  finish() {
+    return new T.Mesh(this.geometry(), new T.MeshBasicMaterial({ vertexColors: true }))
   }
 }

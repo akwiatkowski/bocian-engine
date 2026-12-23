@@ -7,32 +7,51 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import type { District } from './generate'
 import { Grid, Zone } from './land/grid'
 import type { Sunlight } from './light'
+import { resources } from './resources'
 import { cell, type WorldState } from './simulation/contracts'
 import { random } from './world'
 
-export type Lens = (exposure:number,focusMeters:number,depthMeters:number)=>void
+export type Lens = (exposure:number,focusMeters:number,depthMeters:number)=>T.PostProcessing
 
 export function lens(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Camera,effects:boolean):Lens {
   const image = pass(scene,camera)
-  const film = effects ? grade(image,camera) : image.getTextureNode('output')
+  const film = effects ? grade(scene,image,camera) : image.getTextureNode('output')
   const gain = uniform(1), focus = uniform(1), depth = uniform(1)
   const sharp = new T.PostProcessing(renderer,film.rgb.mul(gain))
+  resources(scene).own(image,sharp)
   let blurred:T.PostProcessing|undefined
   return (exposure,focusMeters,depthMeters)=>{
     gain.value = 2 ** exposure
-    if (!depthMeters) return sharp.render()
+    if (!depthMeters) return sharp
     // View-space depth and both focus controls are in metres. Only allocate
     // the half-resolution bokeh passes when a photographer actually uses them.
     focus.value = focusMeters
     depth.value = depthMeters
-    blurred ??= new T.PostProcessing(renderer,dof(film,image.getViewZNode(),focus,depth,7).rgb.mul(gain))
-    blurred.render()
+    if (!blurred) {
+      const bokeh = dof(film,image.getViewZNode(),focus,depth,7)
+      blurred = new T.PostProcessing(renderer,bokeh.rgb.mul(gain))
+      resources(scene).own(blurred,bokeh)
+      // Three r180 DepthOfFieldNode.dispose omits the nested Gaussian blur.
+      // Graded input also uses convertToTexture's private full-screen RTT quad.
+      const input = bokeh.textureNode
+      if ('isRTTNode' in input) {
+        const quad = input as typeof input & {renderTarget:T.RenderTarget; _quadMesh:{material:T.Material}}
+        resources(scene).own(quad.renderTarget,quad._quadMesh.material)
+      }
+      const effect = bokeh as typeof bokeh & {_CoCBlurredMaterial:{colorNode:(T.Node & {_material?:T.Material})|null}}
+      resources(scene).own({dispose() {
+        const blur = effect._CoCBlurredMaterial.colorNode
+        blur?._material?.dispose()
+        blur?.dispose()
+      }})
+    }
+    return blurred
   }
 }
 
 // GTAO is evaluated from scene depth at half resolution. Geometry is still
 // rendered at native resolution; the final glow uses only HDR highlights.
-function grade(image:T.PassNode,camera:T.Camera) {
+function grade(scene:T.Scene,image:T.PassNode,camera:T.Camera) {
   const color = image.getTextureNode('output')
   image.setMRT(mrt({output, normal:normalView}))
   const shade = ao(image.getTextureNode('depth'),image.getTextureNode('normal'),camera)
@@ -42,6 +61,17 @@ function grade(image:T.PassNode,camera:T.Camera) {
   const occlusion = mix(float(0.52),float(1),shade.getTextureNode().r)
   const lit = color.rgb.mul(occlusion)
   const halo = bloom(color,0.42,0.5,1.04)
+  // r180 GTAONode omits its noise map, BloomNode only releases targets.
+  // Its materials aren't built until the first render.
+  const aoPass = shade as typeof shade & {_noiseNode:T.TextureNode}
+  const glow = halo as typeof halo & {
+    _compositeMaterial:T.Material|null; _highPassFilterMaterial:T.Material|null; _separableBlurMaterials:T.Material[]
+  }
+  resources(scene).own(shade,aoPass._noiseNode.value,halo,{dispose() {
+    glow._compositeMaterial?.dispose()
+    glow._highPassFilterMaterial?.dispose()
+    for (const material of glow._separableBlurMaterials) material.dispose()
+  }})
   const falloff = uv().sub(vec2(0.5)).length().smoothstep(0.32,0.74)
   const framed = lit.add(halo.rgb).mul(float(1).sub(falloff.mul(0.14)))
   const luminance = framed.dot(vec3(0.2126,0.7152,0.0722)) // Rec. 709 linear luminance

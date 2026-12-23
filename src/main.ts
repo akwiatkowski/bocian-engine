@@ -16,6 +16,7 @@ import { journal,readJournal,writeJournal,validateJournal } from './journal'
 import { experimentPanel,experimentScene,experimentClock,restored } from './experiment'
 import { graphics } from './quality'
 import { recoveryHandler, takeRecovery } from './recovery'
+import { resources, releaseResources } from './resources'
 import { fitInstanceBlocks } from './webglInstances'
 import { SEASON_DAY } from './simulation/engine'
 import { LiveClock } from './simulation/live'
@@ -98,7 +99,6 @@ async function show(district:District,survey:Blob) {
   const {scene} = world
   const gpu=gpuTimings(renderer)
   let liveGpu=new GpuSamples()
-  window.addEventListener('pagehide',event=>{ if (!event.persisted) gpu.dispose() })
   nav = world.nav
   Object.assign(lab.terrainCosts,world.costs)
   weather.onclick = () => engine.setScenario(engine.state.scenario==='rain' ? 'natural' : 'rain')
@@ -190,7 +190,24 @@ async function show(district:District,survey:Blob) {
     document.body.append(notice)
     notice.showModal()
   })
+  const room=nav.underground.scene
+  resources(scene).capture()
+  resources(room).capture()
+  let disposed=false, scheduled=0
+  function dispose() {
+    if (disposed) return
+    disposed=true
+    cancelAnimationFrame(scheduled)
+    gpu.dispose()
+    // The walking torch can have moved to the underground scene.
+    releaseResources(room)
+    releaseResources(scene)
+    renderer.dispose()
+  }
+  window.addEventListener('pagehide',event=>{ if (!event.persisted) dispose() })
+  import.meta.hot?.dispose(dispose)
   renderer.onDeviceLost=info=>{
+    if (disposed) return
     renderer._isDeviceLost=true
     recover(info.message || info.reason || 'Graphics device lost')
   }
@@ -268,7 +285,7 @@ async function show(district:District,survey:Blob) {
         }
       } else since = now
     }
-    requestAnimationFrame(tick)
+    scheduled=requestAnimationFrame(tick)
   }
   tick(performance.now())
 }

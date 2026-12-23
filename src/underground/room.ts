@@ -82,9 +82,7 @@ export function buildRoom(passage:Passage,radius:number):Room {
     for (let y=0.2;y<height;y+=0.29) b.box(0,y,end+sign*0.14,0.59,0.042,0.05,BRASS)
     b.box(0,height-0.035,end+sign*0.44,0.93,0.07,0.88,0xe9dfbd)
   }
-  const shell=b.finish()
-  shell.material.dispose()
-  const mesh=new T.Mesh(shell.geometry,new T.MeshLambertMaterial({vertexColors:true}))
+  const mesh=new T.Mesh(b.geometry(),new T.MeshLambertMaterial({vertexColors:true}))
   mesh.rotation.y=passage.yaw
   return {mesh,blocks}
 }

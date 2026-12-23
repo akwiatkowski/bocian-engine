@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import type { District } from './generate'
 import type { Pose } from './navigation'
+import { releaseResources, resources } from './resources'
 import { Portals, type Portal } from './underground/portals'
 import { buildRoom, type Room } from './underground/room'
 
@@ -64,7 +65,7 @@ export class Underground {
     this.farShaft.visible=passage.kind==='bunker' || passage.kind==='culvert'
     const d=passage.length-0.54
     this.farShaft.position.set(passage.x+d*s,y,passage.z+d*c)
-    this.scene.add(room.mesh)
+    resources(this.scene).attach(room.mesh)
     this.visit={portal,surface,room,x:0,z:far ? passage.length-0.8 : 0.8}
     this.portals.showHatch()
     this.near=undefined
@@ -125,10 +126,7 @@ export class Underground {
     this.near=undefined
     this.suspended=false
     if (!this.visit) return
-    const {mesh}=this.visit.room
-    this.scene.remove(mesh)
-    mesh.geometry.dispose()
-    mesh.material.dispose()
+    releaseResources(this.visit.room.mesh)
     this.visit=undefined
   }
 }

@@ -7,6 +7,7 @@ import { groundCover, poses } from './cover'
 import type { District } from './generate'
 import type { Quality } from './quality'
 import { attributes, regrowth, type CrownTile } from './regrowth'
+import { resources } from './resources'
 import { YEAR } from './simulation/models'
 import { CLOSURE, DEADWOOD, type Forest, forestGrowth, REPLACEMENT, SENESCENCE, SNAG, treeSeed } from './simulation/succession'
 import { forestGaps } from './forestGaps'
@@ -45,7 +46,7 @@ type Layer = 'coarse' | 'broadleaf' | 'evergreen' | 'wood' | 'limb' | 'bud' | Co
 // Update small lookup tables, not every tree or grass blade. The calendar
 // uses species and offset. Both local textures mirror cell() with nearest
 // texels and clamp-to-edge sampling on the centred environment grid.
-function plantMaterials(forest:Forest) {
+function plantMaterials(scene:T.Scene,forest:Forest) {
   // One texel per root for this year's two endpoints, shared by every
   // trunk, bud, branch and LOD. Upload only when crossing a year boundary.
   const cols=Math.max(1,Math.min(1024,forest.age.length))
@@ -56,6 +57,7 @@ function plantMaterials(forest:Forest) {
   const calendar=new T.DataTexture(new Uint8Array(growth.buffer),WIDTH,2)
   const local=new T.DataTexture(), site=new T.DataTexture()
   const floodLine=new T.DataTexture(null,1,1,T.RedFormat,T.FloatType)
+  resources(scene).own(rings,calendar,local,site,floodLine)
   let rootLevels:Float32Array
   site.type=T.HalfFloatType
   const gridScale=uniform(new T.Vector2())
@@ -312,7 +314,7 @@ function capacity(tiles:CrownTile[]) {
 
 export function vegetation(scene:T.Scene, stands:Stand[], district:District) {
   const forest=forestGrowth(district.trees)
-  const plants=plantMaterials(forest)
+  const plants=plantMaterials(scene,forest)
   const {material,update}=plants
   const cover=groundCover(scene,district.tiles,material,growthKey)
   const crowns:CrownTile[]=[]

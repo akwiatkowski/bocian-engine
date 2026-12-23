@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cameraViewMatrix, float, mix, positionWorld, reflector, texture, uniform, vec2, vec3, vec4, vertexColor } from 'three/tsl'
 import type { District } from './generate'
+import { resources } from './resources'
 import { clamp, Grid } from './land/grid'
 import { cell, type WorldState } from './simulation/contracts'
 
@@ -142,6 +143,8 @@ export function reflection(scene: T.Scene, water: T.Mesh[], moonlight=new T.Vect
   const transmission = path.mul(site.g.mul(3).add(algae.mul(2)).add(1.22)).negate().exp()
   const waterColor = mix(suspended,bottom,transmission.mul(grazing.oneMinus()).mul(0.87))
   const reflected = new T.MeshStandardNodeMaterial({side:T.DoubleSide, roughness:0.23})
+  const owner=resources(scene)
+  owner.own(mirror,pigments,reflected)
   reflected.colorNode = waterColor.mul(vec3(0.48,0.6,0.64))
   reflected.normalNode = normal
   const gloss = algae.mul(0.68).add(site.g.mul(0.26)).oneMinus()
@@ -157,6 +160,7 @@ export function reflection(scene: T.Scene, water: T.Mesh[], moonlight=new T.Vect
     // Inland hollows may first acquire a surface years into a replay.
     while (reaches.length<water.length) {
       const mesh = water[reaches.length]
+      owner.own(mesh.material)
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere()
       if (mesh.material instanceof T.MeshPhongNodeMaterial && mesh.material.colorNode!==plain) {
         mesh.material.normalNode = normal
