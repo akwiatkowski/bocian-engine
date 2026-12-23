@@ -120,7 +120,7 @@ export function surfaces(scene:T.Scene, district:District, pavement:T.MeshPhongM
             tint.lerp(STRAW,environment.drought[k]*(forest ? 0.41 : 0.73))
             tint.lerp(MUD,mud*(flags & (Zone.Road|Zone.Marsh|Zone.Shore) ? 0.75 : 0.28))
             tint.multiplyScalar(1-wet*0.19-damp*0.13)
-            const frost = clamp(-environment.temperature[k]/5)*clamp(memory.frost*20)
+            const frost = clamp(-environment.temperature[k]/5)*Math.max(environment.retention[k]*0.75,clamp(memory.frost*20))
             tint.lerp(FROST,frost*(0.16+grain*0.25))
             if (pack) tint.lerp(forest ? SHADE : SNOW,clamp(pack*18)*(0.86+grain*0.13))
           }

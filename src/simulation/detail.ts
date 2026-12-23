@@ -44,16 +44,15 @@ export class SiteDetail {
       const p=row*cols+col, k=cell(grid,x,z)
       const north=heights[row ? p-cols : p], south=heights[row<rows-1 ? p+cols : p]
       const east=heights[col<cols-1 ? p+1 : p], west=heights[col ? p-1 : p]
-      // Relief anomalies on top of the coarse water balance: local depressions
-      // retain a film, south aspects warm up, woodland shelters from wind.
+      // The hourly grid already includes slope heating, shade and pooled
+      // cold air. Resolve only sub-cell hollows and land cover here.
       const hollow=clamp(((north+south+east+west)*0.25-heights[p])/spacing*4)
-      const aspect=(north-south)/(2*spacing)
       const forest=!!(zones[p]&Zone.Forest), paved=!!(zones[p]&(Zone.Road|Zone.Building|Zone.Rail))
       const fade=clamp((DETAIL_RADIUS-Math.sqrt(i*i+j*j)*STEP)/CENTRE_STEP)
       const site=this.sites[n] ??= {soil:0,wind:0,temperature:0,wetness:0}
       const shade=forest ? 0.72 : paved ? 0.3 : 0.08
       site.wind=grid.wind[k]*(1+0.65*fade*(grid.shelter[k]-shade))
-      site.temperature=grid.temperature[k]+fade*((paved ? 0.8 : 0)-shade+Math.max(-1,Math.min(1,aspect)))
+      site.temperature=grid.temperature[k]+fade*(paved ? 0.5 : forest ? -0.72 : 0)
       site.soil=Math.max(0,Math.min(0.46,grid.soil[k]+fade*(hollow*0.07+(forest ? 0.025 : paved ? -0.07 : 0))))
       site.wetness=clamp(grid.wetness[k]+fade*hollow*grid.flood[k])
     }

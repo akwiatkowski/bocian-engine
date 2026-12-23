@@ -4,6 +4,8 @@ import { localConditions } from './environment'
 import { DAY, dayOfYear, siteLocation, type Models } from './models'
 import { solarElevation } from './astronomy'
 import { drainage } from './drainage'
+import { microclimate, type SunMemory } from './shade'
+import type { Weather } from './contracts'
 import { succession } from './succession'
 
 // Model B: art-directed lowland Poland. Coefficients below are visual tuning
@@ -98,14 +100,17 @@ const weather:Models['weather'] = (hour, seed, scenario, location=siteLocation()
 
 // Temperature-index melt (degree-day method, Hock 2003); fresh snow uses
 // the conventional 10:1 depth to liquid ratio. Ice growth slows with depth.
-const cryosphere:Models['cryosphere'] = (m,w) => {
+function cryosphere(m:SunMemory,w:Weather) {
   const cold = Math.max(0,-w.temperature), warm = Math.max(0,w.temperature)
   const snowMm = w.rain*clamp((1-w.temperature)/2)
-  const meltMm = Math.min(m.snow*100, warm*4/DAY)
-  m.snow = Math.min(1.4, Math.max(0,m.snow+(snowMm-meltMm)/100))
-  // Settlement towards compact cover in an ordinary winter; blowing snow
-  // accumulates faster than settlement in a blizzard.
-  m.snow -= Math.max(0,m.snow-0.16)*0.012
+  const potential = warm*4/DAY
+  const meltMm = Math.min(m.snow*100, potential)
+  // Under a roof's shadow the air still thaws snow. Only the shortwave
+  // share of the degree-day melt is lost, and only during sunny hours.
+  const shaded = m.shadedSnow ?? m.snow
+  const shadedMelt = Math.min(shaded*100,potential*(1-0.65*clamp(w.solar/300)))
+  m.shadedSnow = settledSnow(shaded,snowMm-shadedMelt)
+  m.snow = settledSnow(m.snow,snowMm-meltMm)
   const previousIce = m.ice
   m.ice = Math.min(0.55,Math.max(0,m.ice + (cold*0.00037/(1+8*m.ice)-warm*0.0014)))
   // Model B: fragments disperse over two days after the sheet breaks up.
@@ -114,11 +119,21 @@ const cryosphere:Models['cryosphere'] = (m,w) => {
   return w.rain-snowMm+meltMm
 }
 
+function settledSnow(depth:number,changeMm:number) {
+  const pack = Math.min(1.4, Math.max(0,depth+changeMm/100))
+  return pack-Math.max(0,pack-0.16)*0.012
+}
+
 // One-bucket balance (FAO-56 ch. 8 structure, simplified fluxes in mm/h).
 // Paving loses its film in hours; roots and the aquifer integrate over days.
-const soil:Models['soil'] = (m,w,liquid) => {
+function soil(m:SunMemory,w:Weather,liquid:number) {
   const speed = Math.hypot(w.windX,w.windZ)
-  const evaporation = (w.solar/950+0.012* Math.max(0,w.temperature))*(1-w.humidity)*(0.6+speed/18)
+  const demand = (1-w.humidity)*(0.6+speed/18)
+  const evaporation = (w.solar/950+0.012*Math.max(0,w.temperature))*demand
+  // South-facing ground loses more moisture over successive sunny days.
+  // Showers refill the extra deficit; mixing smooths it over a week.
+  const extraLoss = w.solar/950*demand*0.6
+  m.sunDrying = Math.max(0,(m.sunDrying ?? 0)*(1-1/(7*DAY))+(extraLoss-liquid)/ROOT_ZONE)
   m.wetness = clamp(m.wetness + liquid - 0.035 - evaporation)
   const infiltration = Math.min(liquid, Math.max(0,(POROSITY-m.soil)*ROOT_ZONE), 4/(1+20*m.frost))
   m.soil += (infiltration-evaporation*clamp((m.soil-0.05)/WILTING))/ROOT_ZONE
@@ -145,4 +160,14 @@ const hydrology:Models['hydrology'] = (m,runoff) => {
   m.waterLevel = Math.min(0.65,0.12*(m.groundwater-0.5)+m.flood*0.62-m.drought*0.45)
 }
 
-export const simplified:Models = {weather, cryosphere, soil, hydrology, vegetation:plants, local:localConditions, drainage, succession}
+// The storm film and wind are published after localConditions. Apply the
+// site water balance here, before routing runoff over the resulting soil.
+const siteDrainage:Models['drainage'] = (source,grid) => {
+  const route=drainage(source,grid)
+  return (grid,w,m,hours=0)=>{
+    microclimate(grid,w,m)
+    route(grid,w,m,hours)
+  }
+}
+
+export const simplified:Models = {weather, cryosphere, soil, hydrology, vegetation:plants, local:localConditions, drainage:siteDrainage, succession}
