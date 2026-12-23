@@ -4,7 +4,8 @@ import { inspector, percent, readings, windDirection } from './inspector'
 import type { Navigation } from './navigation'
 import { seasons, styles, type Season, type Style } from './options'
 import type { Scenario } from './simulation/contracts'
-import { SEASON_DAY, type Simulation } from './simulation/engine'
+import { SEASON_DAY } from './simulation/engine'
+import type { LiveClock } from './simulation/live'
 import { DAY, YEAR, SCENARIO_HOURS } from './simulation/models'
 
 import { FIRST_YEAR, LAST_HOUR, calendar } from './simulation/calendar'
@@ -33,7 +34,7 @@ function preview(scenario:Scenario) {
   return `This event rewrites up to ${duration} before the selected hour and lasts until changed. Choose Natural to let the landscape recover.`
 }
 
-export function panorama(nav:Navigation, district:District, engine:Simulation, style:Style, lighting:()=>number) {
+export function panorama(nav:Navigation, district:District, engine:LiveClock, style:Style, lighting:()=>number) {
   const main = document.querySelector('main')!
   const season = choose('#season',seasons)
   const look = choose('#style',styles)
@@ -87,7 +88,8 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
     speed.value = rate
     if (playing) engine.speed = Number(rate)
   }
-  look.onchange = () => {
+  look.onchange = async () => {
+    await engine.whenSettled()
     const url = new URL(location.href)
     const query = url.searchParams
     query.set('style',look.value)

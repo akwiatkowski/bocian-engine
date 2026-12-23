@@ -1,7 +1,7 @@
 import type { District } from './generate'
-import { geography } from './geography'
 import type { Navigation } from './navigation'
-import { Simulation } from './simulation/engine'
+import type { InitialClock } from './simulation/protocol'
+import type { LiveClock } from './simulation/live'
 import { experimentFile, inspectExperiment, NAME_LENGTH, readExperiment,
   type Bookmark, type ExperimentState, type JournalAccess, type LoadScene } from './experiment-file'
 import './experiment.css'
@@ -34,17 +34,14 @@ export async function experimentScene(query:URLSearchParams) {
   return response.blob()
 }
 
-export function replayExperiment(district:District,state:ExperimentState) {
-  const engine = new Simulation(geography(district),state.hours,undefined,{},state.timeline)
-  if (state.rewildSince!==null) engine.setRewildSince(state.rewildSince)
-  if (state.fog!==null) engine.setFog(state.fog)
-  if (state.playing) engine.speed = state.rate
-  return engine
+export function experimentClock(state:ExperimentState):InitialClock {
+  const {hours,timeline,fog,rewildSince,playing,rate}=state
+  return {hours,timeline,fog,rewildSince,speed:playing ? rate : 0}
 }
 
 interface Panel {
   scene:Blob
-  engine:Simulation
+  engine:LiveClock
   nav:Navigation
   explore:{visited:Set<string>}
   style:ExperimentState['style']
@@ -166,6 +163,7 @@ export function experimentPanel({scene,engine,nav,explore,style,lighting,load,jo
   save.onclick = async ()=>{
     save.disabled = true
     try {
+      await engine.whenSettled()
       const file = await experimentFile(scene,{hours:engine.hours,timeline:engine.timeline,fog:engine.fog,
         rewildSince:engine.state.rewildSince,rate:Number(speed.value),playing:engine.speed>0,style,light:lighting(),
         pose:nav.pose(),bookmarks,visited:[...visited],journal:journal?.snapshot() ?? null})

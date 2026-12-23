@@ -111,9 +111,10 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   // Publish walkability before Navigation samples the scene, even on a seek
   // with a stationary camera. Never recompute the ground on camera motion.
   function environment(state:WorldState) {
-    ground(state)
+    const costs=ground(state)
     climate.update(state)
     for (const {mesh,beams} of wires) coatWires(mesh,beams,state)
+    return costs
   }
   const margin = TILE / Math.SQRT2
   const near = 55 + margin, middle = 145 + margin

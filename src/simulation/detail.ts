@@ -16,7 +16,12 @@ export class SiteDetail {
   private readonly sites:Microclimate[]=[]
   private active = false
 
-  constructor(private readonly source:Geography, private readonly grid:Environment) {}
+  constructor(private readonly source:Geography, private grid:Environment) {}
+
+  replace(grid:Environment) {
+    this.grid=grid
+    this.refresh()
+  }
 
   focus(x:number,z:number,active:boolean) {
     const east = Math.round(x/CENTRE_STEP)*CENTRE_STEP, south = Math.round(z/CENTRE_STEP)*CENTRE_STEP

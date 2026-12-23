@@ -1,12 +1,12 @@
 import type { District } from './generate'
 import type { Navigation } from './navigation'
-import type { Simulation } from './simulation/engine'
+import type { LiveClock } from './simulation/live'
 import { MAP_SIZE, MIST, Sightlines, VISIBLE, type Panorama, type Profile, type Station } from './sightlines'
 import './viewshed.css'
 
 const GOLD = '#ffcd78', PAPER = '#fffbed', INK = '#122a28', LEAF = '#a4d89f', SKY = '#88b6c6'
 
-export function viewshed(district:District,nav:Navigation,engine:Simulation) {
+export function viewshed(district:District,nav:Navigation,engine:LiveClock) {
   const panel = document.createElement('details')
   panel.id = 'viewshed'
   panel.innerHTML = `<summary>Visibility &amp; panorama</summary>

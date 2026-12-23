@@ -35,6 +35,8 @@ function initialMemory(climate?:Geography['climate']):Memory {
 let revision = 0
 
 export class Simulation {
+  // Wall time in ms for one publication, not integrated into model state.
+  readonly costs = {integration:0,fronts:0,shade:0,drainage:0,succession:0}
   private models:Models
   private readonly grid
   private readonly location
@@ -136,6 +138,7 @@ export class Simulation {
   }
 
   private advanceTo(target:number, replay:boolean) {
+    const start=performance.now()
     // Leave enough history to refill the short-lived spatial forcing ring.
     if (replay || target<this.hour || target-this.hour>CHECKPOINT) {
       let at = Math.floor((target-STORM_HISTORY)/CHECKPOINT)*CHECKPOINT
@@ -159,7 +162,7 @@ export class Simulation {
       if (this.hour%YEAR===0) this.memory.heat = 0
       if (this.hour%CHECKPOINT===0) this.checkpoints.set(this.hour,{...this.memory})
     }
-    this.publish()
+    this.publish(performance.now()-start)
   }
 
   setScenario(scenario:Scenario) {
@@ -184,7 +187,9 @@ export class Simulation {
     this.advanceTo(Math.floor(this.cursor),true)
   }
 
-  private publish() {
+  private publish(integration=0) {
+    this.costs.integration=integration
+    const start=performance.now()
     const day = dayOfYear(this.hour)
     const scenario = this.events.findLast(event=>event.start<=this.hour)?.scenario ?? 'natural'
     const weather = this.models.weather(this.hour,this.seed,scenario,this.location,this.geography.climate)
@@ -194,13 +199,21 @@ export class Simulation {
     this.snapshot = {hours:this.hour,day,daylight:astronomy(this.hour,this.location).daylight,revision:++revision,
       location:this.location, rewildSince:this.abandonment, detail:this.detail,
       weather, memory:{...this.memory}, environment:this.grid, scenario, plants:this.models.vegetation}
+    const lightStart=performance.now()
     this.sunlight(this.hour,this.snapshot.plants.growth('birch',this.snapshot,0).density)
+    const lightEnd=performance.now()
+    this.costs.shade=lightEnd-lightStart
     // Route the hourly pulse at its boundary on playback AND direct seek.
     // Fractional cloud motion must not change a frozen hydrology tick.
     this.bands.current(this.hour,weather,scenario)
     if (this.memory.snow>0) this.drift()
+    const drainageStart=performance.now()
+    this.costs.fronts=lightStart-start+drainageStart-lightEnd
     this.drain(this.grid,weather,this.memory)
+    const growthStart=performance.now()
+    this.costs.drainage=growthStart-drainageStart
     this.grow(this.grid,this.hour,this.abandonment)
+    this.costs.succession=performance.now()-growthStart
     const minute = Math.floor(this.cursor*60)/60
     if (minute!==this.hour) this.bands.current(minute,weather,scenario)
     this.detail.refresh()

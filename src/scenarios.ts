@@ -11,7 +11,7 @@ const extremes: [number,Scenario][] = [
   [15,'blizzard'], [18,'thaw'], [195,'drought'], [196,'rain'], [199,'flood'], [200,'gale'],
 ]
 
-export function trial(live:Simulation, route:Route) {
+export function trial(live:Pick<Simulation,'fork'>, route:Route) {
   const playback = live.fork()
   playback.seek(0)
   const stops:number[] = []

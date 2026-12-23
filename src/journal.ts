@@ -4,7 +4,7 @@ import type { Navigation } from './navigation'
 import { snowDepth } from './seasons'
 import { calendar, FIRST_YEAR, LAST_HOUR } from './simulation/calendar'
 import { cell, type Scenario, type WorldState } from './simulation/contracts'
-import type { Simulation } from './simulation/engine'
+import type { LiveClock } from './simulation/live'
 import { DAY, SCENARIO_HOURS, YEAR } from './simulation/models'
 import { siteGrowth } from './simulation/succession'
 import type { Voice } from './wildlife'
@@ -188,7 +188,7 @@ function stamp(entry:JournalEntry) {
   return `${calendar(entry.hours).label} · ${String(entry.hours%DAY).padStart(2,'0')}:00`
 }
 
-export function journal(district:District,nav:Navigation,engine:Simulation) {
+export function journal(district:District,nav:Navigation,engine:LiveClock) {
   const open = document.createElement('button')
   open.id = 'open-journal'
   open.textContent = 'Field journal'

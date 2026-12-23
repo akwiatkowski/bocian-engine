@@ -1,6 +1,6 @@
 import { calendar } from './simulation/calendar'
-import type { Simulation } from './simulation/engine'
-import { historySamples, type HistorySample, type HistorySite, type Scalar } from './simulation/history'
+import type { LiveClock } from './simulation/live'
+import type { HistorySample, HistorySite, Scalar } from './simulation/history'
 import { DAY, YEAR } from './simulation/models'
 import './history.css'
 
@@ -67,7 +67,7 @@ function explain(point:HistorySample,site:HistorySite) {
   return notes.join(' ')
 }
 
-export function historyView(engine:Simulation,anchor:Element) {
+export function historyView(engine:LiveClock,anchor:Element) {
   const panel = document.createElement('details')
   panel.id = 'site-history'
   panel.innerHTML = `<summary>Site history</summary>
@@ -98,13 +98,13 @@ export function historyView(engine:Simulation,anchor:Element) {
   for (const [label,hours] of Object.entries(spans)) span.add(new Option(label,String(hours)))
   span.value = String(spans['90 days'])
   let site:HistorySite
-  let replay:Generator<HistorySample> | undefined
+  let replay = false
   let revision = -1, end = -1, index = 0
   let points:HistorySample[] = []
   let positions:string[] = []
   function invalidate() {
     revision = -1
-    replay = undefined
+    replay = false
     body.hidden = true
   }
   span.onchange = update.onclick = invalidate
@@ -225,23 +225,18 @@ export function historyView(engine:Simulation,anchor:Element) {
       end = now
       revision = engine.historyRevision
       if (!metric.length) addMeasurements()
-      points = []
-      replay = historySamples(engine,site,Number(span.value))
+      replay = true
       body.hidden = true
+      status.textContent = `Replaying through ${calendar(end).label}…`
+      engine.history(site,Number(span.value),samples=>{
+        if (!replay || revision!==engine.historyRevision) return
+        replay=false
+        points=samples
+        end=points[points.length-1].hours
+        finish()
+      })
     }
     if (update.hidden!==(now===end)) update.hidden = now===end
-    if (!replay) return
-    const deadline = performance.now()+5
-    do {
-      const next = replay.next()
-      if (next.done) {
-        replay = undefined
-        finish()
-        return
-      }
-      points.push(next.value)
-    } while (performance.now()<deadline)
-    status.textContent = `Replaying ${calendar(points.at(-1)!.hours).label}…`
   }
   return {select,step}
 }

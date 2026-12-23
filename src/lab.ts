@@ -3,6 +3,7 @@ import type { District } from './generate'
 import type { Mode, Navigation } from './navigation'
 import type { Memory, Weather } from './simulation/contracts'
 import type { Simulation } from './simulation/engine'
+import type { LiveClock } from './simulation/live'
 import { DAY, YEAR } from './simulation/models'
 import { changedPercent, compareAt, trial, type Route } from './scenarios'
 import './lab.css'
@@ -10,6 +11,10 @@ import './lab.css'
 // A rendered frame, not just a browser animation tick. Resolve before the
 // compositor clears the WebGPU/WebGL drawing buffer so we can copy its pixels.
 export let sample:{simulation:Simulation; afterRender():void}|undefined
+
+// Capture CPU costs from the actual publication, not from a subsequent idle
+// frame or the async PNG encoder. Supplied by the live renderer and lab.
+export const terrainCosts = {milliseconds:0,patches:0,total:0}
 
 function frame(simulation:Simulation,signal:AbortSignal) {
   signal.throwIfAborted()
@@ -66,7 +71,8 @@ async function photograph(simulation:Simulation,nav:Navigation,view:View,rendere
   }
   if (flat) throw new Error('Empty frame: the renderer produced a single colour')
   const {drawCalls,triangles} = renderer.info.render
-  return {pixels,shot:{png:image.canvas.toDataURL(),pose:nav.pose(),intervals,drawCalls,triangles,memory:memory(renderer)}}
+  return {pixels,shot:{png:image.canvas.toDataURL(),pose:nav.pose(),intervals,drawCalls,triangles,memory:memory(renderer),
+    simulationMs:{...simulation.costs},terrain:{...terrainCosts}}}
 }
 
 async function compareView(playback:Simulation,seek:Simulation,nav:Navigation,view:View,
@@ -80,6 +86,8 @@ async function compareView(playback:Simulation,seek:Simulation,nav:Navigation,vi
 }
 
 interface Shot {
+  simulationMs:Simulation['costs']
+  terrain:typeof terrainCosts
   png:string
   intervals:number[]
   memory:{geometries:number; textures:number; heapBytes:number|null}
@@ -130,7 +138,7 @@ function download(report:object) {
   setTimeout(()=>URL.revokeObjectURL(link.href),1000)
 }
 
-export function openLab(engine:Simulation,nav:Navigation,district:District,renderer:T.WebGPURenderer):void {
+export function openLab(engine:LiveClock,nav:Navigation,district:District,renderer:T.WebGPURenderer):void {
   if (document.querySelector('#scenario-lab')) return
   if (document.pointerLockElement) document.exitPointerLock()
   const dialog = document.createElement('dialog')
@@ -164,6 +172,9 @@ export function openLab(engine:Simulation,nav:Navigation,district:District,rende
         <dt>Geometries / textures</dt><dd></dd>
         <dt>Grid arrays per simulation</dt><dd></dd>
         <dt>JS heap</dt><dd></dd>
+        <dt>Clock / fronts / shade</dt><dd></dd>
+        <dt>Drainage / succession</dt><dd></dd>
+        <dt>Terrain · updated patches</dt><dd></dd>
       </dl>
       <p>Frame intervals exclude warm-up and capture. A pixel counts as changed above 16/255 in any RGB channel. Moving water and wind can differ. Review changes over ${REVIEW_PERCENT}%.</p>
     </section>`
@@ -174,7 +185,7 @@ export function openLab(engine:Simulation,nav:Navigation,district:District,rende
   const progress = dialog.querySelector('progress')!
   const results = dialog.querySelector('section')!
   const verdict = dialog.querySelector<HTMLElement>('.verdict')!
-  const [fps,time,counts,grid,heap] = dialog.querySelectorAll('dd')
+  const [fps,time,counts,grid,heap,climate,ecology,terrain] = dialog.querySelectorAll('dd')
   let gridBytes = 0
   for (const layer of Object.values(engine.state.environment)) {
     if (ArrayBuffer.isView(layer)) gridBytes += layer.byteLength
@@ -213,6 +224,10 @@ export function openLab(engine:Simulation,nav:Navigation,district:District,rende
     const memory = pair.seek.memory
     counts.textContent = `${memory.geometries} / ${memory.textures}`
     heap.textContent = memory.heapBytes===null ? 'Unavailable' : `${(memory.heapBytes/1048576).toFixed(1)} MiB`
+    const ms=pair.seek.simulationMs, update=pair.seek.terrain
+    climate.textContent=`${ms.integration.toFixed(2)} / ${ms.fronts.toFixed(2)} / ${ms.shade.toFixed(2)} ms`
+    ecology.textContent=`${ms.drainage.toFixed(2)} / ${ms.succession.toFixed(2)} ms`
+    terrain.textContent=`${update.milliseconds.toFixed(2)} ms · ${update.patches}/${update.total}`
   }
   review.onchange = showPair
   let running:AbortController|undefined
@@ -254,7 +269,8 @@ export function openLab(engine:Simulation,nav:Navigation,district:District,rende
     }
     try {
       watchRenderer(renderer,stop)
-      await frame(engine,signal)
+      await engine.whenSettled()
+      signal.throwIfAborted()
       const {playback,seek,stops} = trial(engine,routeName)
       report.timeline = playback.timeline
       report.fog = playback.fog

@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import type { Ground } from './batch'
 import { fieldColor } from './fields'
+import { SurfaceChanges } from './surfaceChanges'
 import type { District } from './generate'
 import { clamp, Zone } from './land/grid'
 import { roadSurfaces } from './land/roadSurfaces'
@@ -14,6 +15,7 @@ const SCRUB = new T.Color(0x91a556), WOODS = new T.Color(0x546334)
 const DEEP = new T.Color(0x316976), SHALLOW = new T.Color(0x70a798)
 const LINEAR = Float32Array.from({length:256},(_,i)=>new T.Color(i<<16).r)
 const PROTECTED = Zone.Forest|Zone.Building|Zone.Road|Zone.Rail|Zone.Water|Zone.Shore|Zone.Marsh
+const PATCH = 64 // cells; at 2 m/sample one patch covers a few streets
 
 export function surfaces(scene:T.Scene, district:District, pavement:T.MeshPhongMaterial, water:T.Mesh[]) {
   const {ground,surface,clearance,landing,level,shore,lake,zones,fields,fieldIds} = district
@@ -23,12 +25,27 @@ export function surfaces(scene:T.Scene, district:District, pavement:T.MeshPhongM
   const roads = roadSurfaces(scene,pavement,district,grade)
   const decks = deckSamples(ground,district.decks)
   const crops = fields.map(()=>new T.Color())
+  const pigments:number[]=[]
+  const changes=new SurfaceChanges(ground,fieldIds,PATCH)
+  const costs={milliseconds:0,patches:0,total:patches.length}
+  let previousDetail:WorldState['detail']
+  let previousPuddles=-1,previousWetness=-1
   const tint = new T.Color()
   function update(state:WorldState) {
-    for (let f=0; f<fields.length; f++) crops[f].setHex(fieldColor(fields[f],state))
+    const start=performance.now()
+    costs.patches=0
+    for (let f=0; f<fields.length; f++) {
+      pigments[f]=fieldColor(fields[f],state)
+      crops[f].setHex(pigments[f])
+    }
     paint(state)
-    for (const [i,y] of decks) if (y>=surface[i]-Math.max(0,clearance[i])) landing[i]=1
-    roads(state)
+    previousDetail=state.detail
+    if (costs.patches) for (const [i,y] of decks) if (y>=surface[i]-Math.max(0,clearance[i])) landing[i]=1
+    if (costs.patches || previousWetness!==state.memory.wetness || previousPuddles!==state.memory.puddles) roads(state)
+    previousWetness=state.memory.wetness
+    previousPuddles=state.memory.puddles
+    costs.milliseconds=performance.now()-start
+    return costs
   }
   // Repaint only tiles touching either detail footprint. Camera motion can
   // never move a shoreline, change ice or rebuild the navigation raster.
@@ -38,8 +55,13 @@ export function surfaces(scene:T.Scene, district:District, pavement:T.MeshPhongM
     const grass = plants.growth('grass',state,0)
     const foliage = plants.growth('oak',state,0)
     const refresh = radius>=0
+    if (!refresh) changes.update(state,grass.density,foliage.autumn,pigments)
     for (const patch of patches) {
       const {position,color,start,width,center,extent} = patch
+      if (!refresh) {
+        if (state.detail===previousDetail && !changes.changed(start)) continue
+        costs.patches++
+      }
       if (refresh && !patch.detailed && (center.x-eyeX)**2+(center.z-eyeZ)**2>(radius+extent)**2) continue
       patch.detailed = false
       let moved = false, liquid = false
@@ -127,7 +149,7 @@ export function surfaces(scene:T.Scene, district:District, pavement:T.MeshPhongM
 function terrain(scene:T.Scene, {cols,rows,spacing}:Ground, water:T.Mesh[]) {
   const material = new T.MeshLambertMaterial({vertexColors:true,flatShading:true})
   const lake = new T.MeshPhongNodeMaterial({side:T.DoubleSide, vertexColors:true,shininess:54,specular:0x82b7c8})
-  const patch = 64 // cells; at 2 m/sample one patch covers a few streets
+  const patch = PATCH
   const patches = []
   for (let z=0; z<rows-1; z+=patch) {
     for (let x=0; x<cols-1; x+=patch) {

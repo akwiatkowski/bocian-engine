@@ -7,7 +7,7 @@ import { Zone } from './land/grid'
 import type { Navigation } from './navigation'
 import { historyView, measurement, scalarLabels } from './historyView'
 import { cell, type Environment, type TreeSite, type Weather, type WorldState } from './simulation/contracts'
-import type { Simulation } from './simulation/engine'
+import type { LiveClock } from './simulation/live'
 import type { Scalar } from './simulation/history'
 import { forestStage, GRASS_COVER, siteGrowth, successionStage, treeAge } from './simulation/succession'
 
@@ -157,7 +157,7 @@ function drawWind(context:CanvasRenderingContext2D,grid:Environment,west:number,
   }
 }
 
-export function inspector(nav:Navigation,district:District,panel:HTMLElement,engine:Simulation) {
+export function inspector(nav:Navigation,district:District,panel:HTMLElement,engine:LiveClock) {
   const scene = document.querySelector<HTMLCanvasElement>('body > canvas')!
   const map = document.querySelector<HTMLCanvasElement>('#map')!
   const layer = document.querySelector<HTMLSelectElement>('#layer')!

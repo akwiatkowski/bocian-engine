@@ -13,10 +13,12 @@ import { life } from './life'
 import { exploration } from './explore'
 import { wildlife } from './wildlife'
 import { journal,readJournal,writeJournal,validateJournal } from './journal'
-import { experimentPanel,experimentScene,replayExperiment,restored } from './experiment'
+import { experimentPanel,experimentScene,experimentClock,restored } from './experiment'
 import { railTraffic } from './trains'
 import { graphics } from './quality'
-import { SEASON_DAY, Simulation } from './simulation/engine'
+import { SEASON_DAY } from './simulation/engine'
+import { LiveClock } from './simulation/live'
+import type { InitialClock } from './simulation/protocol'
 import { DETAIL_RADIUS } from './simulation/detail'
 import { LAST_HOUR } from './simulation/calendar'
 import { stormEffects } from './storm'
@@ -40,20 +42,19 @@ const query = new URLSearchParams(location.search)
 const settings = options(query)
 let lightingMode = query.has('light') ? Number(query.get('light')) : AUTO_LIGHT
 
-function simulation(district:District) {
-  if (restored) return replayExperiment(district,restored)
+function initialClock():InitialClock {
+  if (restored) return experimentClock(restored)
   const saved = sessionStorage.getItem('bocian-timeline')
   sessionStorage.removeItem('bocian-timeline')
   const hours = Number(query.get('hours') ?? NaN)
   const start = Number.isFinite(hours) ? hours : SEASON_DAY[settings.season]*DAY+DAY/2
-  const engine = new Simulation(geography(district),start,undefined,{},saved ? JSON.parse(saved) : [])
   const abandoned = Number(query.get('rewild') ?? NaN)
-  if (abandoned>=0 && abandoned<=LAST_HOUR) engine.setRewildSince(abandoned)
   const scenario = query.get('weather') ?? (settings.wet ? 'rain' : 'natural')
-  if (!saved && Object.hasOwn(SCENARIO_HOURS,scenario)) engine.setScenario(scenario as Scenario)
   const fog = Number(query.get('fog') ?? NaN)
-  if (Number.isFinite(fog)) engine.setFog(fog)
-  return engine
+  return {hours:start,speed:0,timeline:saved ? JSON.parse(saved) : [],
+    rewildSince:abandoned>=0 && abandoned<=LAST_HOUR ? abandoned : null,
+    scenario:!saved && Object.hasOwn(SCENARIO_HOURS,scenario) ? scenario as Scenario : undefined,
+    fog:Number.isFinite(fog) ? fog : null}
 }
 
 let nav: Navigation
@@ -87,11 +88,11 @@ function load(source:string,search=location.search) {
   return promise
 }
 
-function show(district:District,survey:Blob) {
+async function show(district:District,survey:Blob) {
   const scene = new T.Scene()
-  const engine = simulation(district)
+  const engine = await LiveClock.start(geography(district),initialClock())
   const {environment,detail,illumination,refresh} = scenery(scene,district,engine.state)
-  environment(engine.state)
+  Object.assign(lab.terrainCosts,environment(engine.state))
   let displayed = engine.state
   const storm = stormEffects(scene,district)
   const light = lighting(scene,district.lights)
@@ -172,7 +173,7 @@ function show(district:District,survey:Blob) {
     const state = shot ? clock.state : engine.update(paused ? 0 : elapsed)
     if (displayed!==state) {
       displayed = state
-      environment(state)
+      Object.assign(lab.terrainCosts,environment(state))
       dirty = true
     }
     if (previewing!==!!shot) {
@@ -272,7 +273,7 @@ async function start() {
   const url = URL.createObjectURL(scene)
   try {
     const [district] = await Promise.all([load(url),renderer.init(),RAPIER.init()])
-    show(district,scene)
+    await show(district,scene)
   } finally {
     URL.revokeObjectURL(url)
   }
