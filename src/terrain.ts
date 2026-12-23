@@ -1,4 +1,4 @@
-import type { Batch } from './batch'
+import type { Batch, Vec } from './batch'
 import { random, type Height, type Point, type World } from './world'
 import { Grid, Zone, clamp } from './land/grid'
 import { buildTransport } from './land/transport'
@@ -12,6 +12,7 @@ export interface Deck {
   halfWidth: number
   y: number
   endY?: number
+  pillar?: [Vec,Vec]
 }
 export interface Land {
   height: Height

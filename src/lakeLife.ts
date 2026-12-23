@@ -121,11 +121,11 @@ export function lakeLife(scene:T.Scene,district:District) {
     for (let j=Math.max(0,Math.floor(row-radius)); j<Math.min(rows-1,row+radius); j++) {
       for (let i=Math.max(0,Math.floor(col-radius)); i<Math.min(cols-1,col+radius); i++) {
         const p = j*cols+i
-        if (district.shore[p]>=0 || !afloat(district,i,j,i+1,j+1)) continue
+        if (!district.lake[p] || !afloat(district,i,j,i+1,j+1)) continue
         const x = (i+1-cols/2)*spacing, z = (j+1-rows/2)*spacing, y = district.surface[p]
         const distance = (x-eye.x)**2+(y-eye.y)**2+(z-eye.z)**2
         if (distance>range*range) continue
-        const ice = thaw>0.01 && district.lake[p] && state.environment.temperature[cell(state.environment,x,z)]>0
+        const ice = thaw>0.01 && state.environment.temperature[cell(state.environment,x,z)]>0
         if (!ice && (!fall || distance>44**2)) continue
         const mesh = ice ? floes : leaves
         const chance = ice ? thaw*0.072 : fall*0.68*clamp(1+district.shore[p]/16)

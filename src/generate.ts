@@ -181,6 +181,7 @@ export function generate(world: World, style: Style) {
   const shade=horizons(survey,environmentSize(survey),obstacles,b.trees)
   return { ...b.finish(), walls, entrances, sites, landing, decks:[...land.decks,...land.bridges], backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
     obstacles,horizons:shade,
+    waterways:world.waterways,
     provenance:buildProvenance(world,zones,b.trees,sites),
     fields, fieldIds, zones, trees:b.trees, shore:land.shore, level:land.level, lake:land.lake, clearance:new Float32Array(landing.length),
     lights:b.derelict ? [] : lights, chimneys:b.derelict ? [] : b.chimneys,
@@ -202,6 +203,7 @@ export interface District {
   fieldIds: Uint16Array
   trees: TreeSite[]
   zones: Uint8Array
+  waterways: World['waterways']
   shore: Float32Array
   level: Float32Array
   lake: Uint8Array

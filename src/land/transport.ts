@@ -244,7 +244,8 @@ function atWater(shore: Height, a: Section, half: number) {
 function drawBridge(b: Batch, a: Section, c: Section, half: number, top: number, bridges: Deck[]) {
   // The road exclusion zone also includes verges, trails and pier approaches;
   // only the width of the actual span can carry the walker over open water.
-  bridges.push({start:[a.x,a.z], end:[c.x,c.z], halfWidth:half, y:a.point(0,top)[1], endY:c.point(0,top)[1]})
+  const deck:Deck = {start:[a.x,a.z], end:[c.x,c.z], halfWidth:half, y:a.point(0,top)[1], endY:c.point(0,top)[1]}
+  bridges.push(deck)
   const edge = half + 0.16
   b.level = 0
   b.quad(a.point(-edge, top - 0.38), c.point(-edge, top - 0.38), c.point(edge, top - 0.38), a.point(edge, top - 0.38), 0x77736a)
@@ -258,7 +259,8 @@ function drawBridge(b: Batch, a: Section, c: Section, half: number, top: number,
     b.level = 0
   }
   if (Math.floor(a.distance / 14) !== Math.floor(c.distance / 14)) {
-    b.beam(a.point(-half, top - 2.3), a.point(half, top - 2.3), 0.66, 4.0, 0x938f82)
+    deck.pillar = [a.point(-half, top - 2.3), a.point(half, top - 2.3)]
+    b.beam(...deck.pillar, 0.66, 4.0, 0x938f82)
   }
 }
 
