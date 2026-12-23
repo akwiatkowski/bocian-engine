@@ -14,6 +14,7 @@ import { life } from './life'
 import { exploration } from './explore'
 import { wildlife } from './wildlife'
 import { smallFauna } from './smallFauna'
+import { foreground } from './foreground'
 import { beavers } from './beavers'
 import { waterMotion } from './waterMotion'
 import { journal,readJournal,writeJournal,validateJournal } from './journal'
@@ -124,6 +125,7 @@ async function show(district:District,survey:Blob) {
   const explore = exploration(nav,district)
   const animals = wildlife(scene,district)
   const fauna = smallFauna(scene,district)
+  const grass = foreground(scene,district)
   const water = waterMotion(scene,district)
   const animate = life(scene,nav,district)
   const sound = soundscape(district,document.querySelector<HTMLButtonElement>('#sound')!,nav)
@@ -274,6 +276,7 @@ async function show(district:District,survey:Blob) {
       animate(motionSeconds,night,state)
       layers?.mark('weather')
       const outside=nav.mode==='walk' && !nav.doors.indoors
+      grass(camera,outside,motionSeconds,state,quality)
       // Orthographic zoom changes the frustum, not its 800 m camera offset.
       const voices=animals(elapsedDraw,state,plan ? anchor : camera.position,outside,outside && nav.sprinting)
       fauna(state,clock.hours,motionSeconds,camera.position)
