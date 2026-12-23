@@ -25,7 +25,17 @@ function noise(key:number) {
   return ((bits ^ bits>>>16) >>> 0) / 2**32
 }
 
-const weather:Models['weather'] = (hour, seed, scenario, location=siteLocation()) => {
+// Daily and weekly normals in render3d follow the Open-Meteo archive's
+// standard units. Missing samples fall back per variable, never to zero.
+function normal(series:(number|null)[]|undefined,day:number,count:number) {
+  if (!series || series.length!==count) return
+  const k=day*count/365, i=Math.floor(k)
+  const a=series[i], b=series[(i+1)%count]
+  if (a==null || !Number.isFinite(a)) return
+  return b!=null && Number.isFinite(b) ? a+(b-a)*(k-i) : a
+}
+
+const weather:Models['weather'] = (hour, seed, scenario, location=siteLocation(), climate) => {
   const day = dayOfYear(hour), localHour = (hour%DAY+DAY)%DAY
   const front = Math.floor(hour/FRONT)
   const phase = hour/FRONT-front
@@ -42,6 +52,29 @@ const weather:Models['weather'] = (hour, seed, scenario, location=siteLocation()
   let speed = 1+air*5
   // Seasonal daily means -4..20 °C, afternoon peak lagging solar noon.
   let temperature = 8+12*summer + (air-0.5)*7 + (4-cloud*2)*Math.cos(TAU*(localHour-15)/DAY)
+  let noon = 610+300*summer
+  if (climate) {
+    const {daily,weekly}=climate
+    const mean=normal(daily?.temperatureMean,day,365)
+    if (mean!==undefined) {
+      const high=normal(daily?.temperatureMax,day,365) ?? mean+4
+      const low=normal(daily?.temperatureMin,day,365) ?? mean-4
+      const cycle=Math.cos(TAU*(localHour-15)/DAY)
+      temperature=mean+(air-0.5)*7+cycle*Math.max(0,cycle>0 ? high-mean : mean-low)
+    }
+    const dailyMm=normal(daily?.precipitation,day,365)
+    // Two fronts/day, six wet hours on 26% of fronts. Unit-mean intensity
+    // jitter preserves the expected daily sum, rather than raining daily.
+    if (rain && dailyMm!==undefined && dailyMm>=0) rain=dailyMm*(0.5+noise(key+3))/(2*6*0.26)
+    const kmh=normal(weekly?.windSpeed,day,52)
+    if (kmh!==undefined && kmh>=0) speed*=kmh/(3.6*3.5) // baseline mean 3.5 m/s
+    const sunshine=normal(weekly?.sunshine,day,52)
+    if (sunshine!==undefined && sunshine>=0) cloud=clamp(cloud+(0.5-sunshine/12)*0.35)
+    // Model B: scale the seasonal irradiance envelope by weekly shortwave
+    // energy (MJ/m²/day); keep actual daylight and cloud modulation.
+    const energy=normal(weekly?.solarRadiation,day,52)
+    if (energy!==undefined && energy>=0) noon*=Math.min(1.6,energy/(11+9*summer))
+  }
   switch (scenario) {
     case 'rain': rain=3; cloud=0.93; temperature=Math.max(3,temperature-2); break
     case 'drought': rain=0; cloud=0.06; temperature+=8; break
@@ -53,7 +86,7 @@ const weather:Models['weather'] = (hour, seed, scenario, location=siteLocation()
   const humidity = rain ? 0.96 : clamp(0.7+cloud*0.23-sun*0.27-(scenario==='drought' ? 0.28 : 0))
   const fog = clamp((humidity-0.75)*4)*(1-sun)*clamp(1-speed/8)
   // Noon irradiance envelope, W/m². Overcast retains diffuse light.
-  const solar = (610+300*summer)*sun*(1-0.84*cloud)
+  const solar = noon*sun*(1-0.84*cloud)
   return {temperature, rain, cloud, humidity, solar, fog, windX:speed*Math.cos(angle), windZ:speed*Math.sin(angle)}
 }
 

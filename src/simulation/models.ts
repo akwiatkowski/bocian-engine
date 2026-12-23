@@ -4,7 +4,7 @@ import type { Environment, Geography, Location, Memory, PlantModel, Scenario, We
 // and checkpoints; no hidden solver clocks or renderer state. A replacement
 // can replay the same forcing instead of inheriting another solver's history.
 export interface Models {
-  weather(hour:number, seed:number, scenario:Scenario, location:Location): Weather
+  weather(hour:number, seed:number, scenario:Scenario, location:Location, climate?:Geography['climate']): Weather
   cryosphere(memory:Memory, weather:Weather): number // mm of liquid water reaching soil
   soil(memory:Memory, weather:Weather, liquidMm:number): number // runoff in mm
   hydrology(memory:Memory, runoffMm:number): void

@@ -16,9 +16,15 @@ const CHECKPOINT = 14*DAY // replay at most a fortnight plus the local storm win
 const DEFAULT_SEED = 2026 // first year in the viewer, independent of geometry RNG
 export interface Episode { start:number; scenario:Scenario }
 
-function initialMemory():Memory {
-  // November seed: damp loam, half-full aquifer and unfrozen water.
-  return {wetness:0,soil:0.29,groundwater:0.5,drought:0,heat:0,snow:0,frost:0,
+function initialMemory(climate?:Geography['climate']):Memory {
+  // Initialise the November warm-up from the corresponding weekly normals.
+  // Some bundles use zero throughout for unavailable soil moisture.
+  const week=Math.floor(dayOfYear(START)*52/365)
+  const moisture=climate?.weekly?.soilMoisture?.[week]
+  const depth=climate?.weekly?.snowDepth?.[week]
+  const soil=typeof moisture==='number' && moisture>0 && moisture<=0.46 ? moisture : 0.29
+  const snow=typeof depth==='number' && depth>0 && depth<=1.4 ? depth : 0
+  return {wetness:0,soil,groundwater:0.5,drought:0,heat:0,snow,frost:0,
     ice:0,damage:0,waterLevel:0,flood:0,mud:0,puddles:0}
 }
 
@@ -36,7 +42,7 @@ export class Simulation {
   private grow
   private readonly events:Episode[] = []
   private checkpoints = new Map<number,Memory>()
-  private memory = initialMemory()
+  private memory:Memory
   private hour = START
   private cursor = 0
   private snapshot!:WorldState
@@ -48,6 +54,7 @@ export class Simulation {
   constructor(private readonly geography:Geography, hours = 0, private readonly seed = DEFAULT_SEED,
               models:Partial<Models> = {}, timeline:readonly Episode[] = []) {
     this.location = geography.location ?? siteLocation()
+    this.memory = initialMemory(geography.climate)
     this.grid = environmentGrid(geography)
     this.detail = new SiteDetail(geography,this.grid)
     this.bands = fronts(this.grid,seed)
@@ -129,7 +136,7 @@ export class Simulation {
       while (at >= START && !this.checkpoints.has(at)) at -= CHECKPOINT
       if (replay || at > this.hour || target < this.hour) {
         this.hour = Math.max(START,at)
-        this.memory = at<START ? initialMemory() : {...this.checkpoints.get(at)!}
+        this.memory = at<START ? initialMemory(this.geography.climate) : {...this.checkpoints.get(at)!}
       }
     }
     const {weather,cryosphere,soil,hydrology} = this.models
@@ -137,7 +144,7 @@ export class Simulation {
     while (this.hour < target) {
       if (this.events[index+1]?.start === this.hour) index++
       const scenario = this.events[index]?.scenario ?? 'natural'
-      const forcing = weather(this.hour,this.seed,scenario,this.location)
+      const forcing = weather(this.hour,this.seed,scenario,this.location,this.geography.climate)
       const liquid = cryosphere(this.memory,forcing)
       const runoff = soil(this.memory,forcing,liquid)
       if (this.hour>=target-STORM_HISTORY) this.bands.record(this.hour,scenario,forcing,liquid,runoff)
@@ -174,7 +181,7 @@ export class Simulation {
   private publish() {
     const day = dayOfYear(this.hour)
     const scenario = this.events.findLast(event=>event.start<=this.hour)?.scenario ?? 'natural'
-    const weather = this.models.weather(this.hour,this.seed,scenario,this.location)
+    const weather = this.models.weather(this.hour,this.seed,scenario,this.location,this.geography.climate)
     if (this.fogOverride!==null) weather.fog = this.fogOverride
     this.models.local(this.grid,weather,this.memory)
     this.bands.history(this.hour,this.memory)

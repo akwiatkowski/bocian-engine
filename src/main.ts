@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import RAPIER from '@dimforge/rapier3d-compat'
 import type { District } from './generate'
+import { geography } from './geography'
 import { Navigation, type Mode } from './navigation'
 import { scenery } from './scenery'
 import { AUTO_LIGHT, lighting } from './light'
@@ -42,8 +43,7 @@ function simulation(district:District) {
   sessionStorage.removeItem('bocian-timeline')
   const hours = Number(query.get('hours') ?? NaN)
   const start = Number.isFinite(hours) ? hours : SEASON_DAY[settings.season]*DAY+DAY/2
-  const {ground,zones,shore,lake,level,derelict,location} = district
-  const engine = new Simulation({...ground,zones,shore,lake,level,derelict,location},start,undefined,{},saved ? JSON.parse(saved) : [])
+  const engine = new Simulation(geography(district),start,undefined,{},saved ? JSON.parse(saved) : [])
   const abandoned = Number(query.get('rewild') ?? NaN)
   if (abandoned>=0 && abandoned<=LAST_HOUR) engine.setRewildSince(abandoned)
   const scenario = query.get('weather') ?? (settings.wet ? 'rain' : 'natural')

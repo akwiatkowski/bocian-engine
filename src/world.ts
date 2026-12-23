@@ -1,3 +1,5 @@
+import type { Climate } from './simulation/contracts'
+
 // Miasteczko render3d: metres relative to the cell centre, x east, z south.
 export type Point = [number, number]
 export type Ring = Point[]
@@ -17,6 +19,7 @@ export interface World {
   lat?: number
   lon?: number
   utcOffset?: number
+  climate?: Climate
   sizeMeters: number
   backdrop?: { cols: number; rows: number; heights: number[]; resolution: number; halfExtent: number }
   terrain: { cols: number; rows: number; resolution: number; heights: number[] }

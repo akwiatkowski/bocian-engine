@@ -98,7 +98,16 @@ export interface PlantModel {
 }
 export interface TreeSite { x:number; z:number; species: Species; offsetDays:number; height?:number; radius?:number }
 export interface FieldSite { crop: Crop; offsetDays:number; ring:[number,number][] }
+// render3d bundles carry climatological normals, not dated observations.
+type Normals = (number | null)[]
+export interface Climate {
+  source?: string
+  reference_period?: string
+  daily?: Partial<Record<'temperatureMean'|'temperatureMin'|'temperatureMax'|'precipitation',Normals>>
+  weekly?: Partial<Record<'solarRadiation'|'sunshine'|'windSpeed'|'snowDepth'|'soilMoisture',Normals>>
+}
 export interface Geography {
+  climate?: Climate
   location?: Location
   derelict?: boolean
   shore?: Float32Array
