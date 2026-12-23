@@ -8,6 +8,15 @@ import type { Ring } from '../world'
 interface Segment { x:number; z:number; dx:number; dz:number }
 export interface WindowPane extends Segment { bands:[number,number][] }
 
+// Same staggered evening routine as the upper-storey lights, keyed by home
+// so the street card and the furnished room agree after a replay seek.
+export function roomLight(home:Entrance, night:number, state:WorldState) {
+  if (!night || home.derelict || powerOut(state,...home.origin)) return 0
+  const room = (home.seed & 65535)*2.39996
+  const phase = state.hours*(Math.sin(room)*0.52+1.7)+room
+  return night*(0.2+0.8*T.MathUtils.smoothstep(Math.sin(phase),-0.74,-0.68))
+}
+
 export function interiorLighting(group:T.Group, room:T.MeshBasicMaterial, home:Entrance, panes:WindowPane[], ring:Ring, walls:Ring[]) {
   // Keep the shell and full-height partitions in room coordinates. Furniture
   // has closed collider loops and occludes the patches via the depth buffer.
@@ -35,8 +44,7 @@ export function interiorLighting(group:T.Group, room:T.MeshBasicMaterial, home:E
   const previous = new T.Vector3(), matrix = new T.Matrix4()
   const c = Math.cos(home.yaw), s = Math.sin(home.yaw)
   return ({direction,dark,dusk,night}:Sunlight, state:WorldState, angle:number) => {
-    const powered = night>0 && !home.derelict && !powerOut(state,...home.origin)
-    const lamp = powered ? night : 0
+    const lamp = roomLight(home,night,state)
     room.color.setRGB(0.82-0.77*night+lamp,0.85-0.78*night+0.63*lamp,0.9-0.76*night+0.27*lamp)
     const covered = Math.cos(angle), centre = home.width*covered/2
     spill.position.set(centre,1.58,0.08)

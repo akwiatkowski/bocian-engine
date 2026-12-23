@@ -28,7 +28,7 @@ export function furnish(home: Entrance): Interior {
   const church = /^(church|cathedral|chapel)$/.test(home.kind)
   const shop = /^(commercial|retail|shop)$/.test(home.kind)
   const block = /^(apartments|block|flats)$/.test(home.kind)
-  const shed = !church && !shop && !block && (Math.abs(area)<49 || /^(shed|garage|garages|barn|farm_auxiliary|industrial|warehouse|hangar|factory)$/.test(home.kind))
+  const shed = /^(shed|garage|garages|barn|farm_auxiliary|industrial|warehouse|hangar|factory|workshop|outbuilding)$/.test(home.kind)
   const roll = random(home.seed)
   const cloth = home.derelict ? 0x796f58 : FABRICS[Math.floor(roll()*FABRICS.length)]
   const b = new InteriorMesh()
@@ -63,16 +63,41 @@ export function furnish(home: Entrance): Interior {
       b.panel(left, right, 0, home.height, 0.021, plaster)
       b.box((left+right)/2, 0.072, 0.05, right-left, 0.144, 0.056, home.wood)
     }
+    // Inside we traverse each wall in reverse. Use the actual glazed bays,
+    // including gaps left by garages, not another roll of the facade design.
+    const windows = home.windows?.[i]
+    let edge = 0
+    let door = front
+    const cut = (centre:number, width:number, sill:number, head:number) => {
+      const left = centre-width/2, right = centre+width/2
+      side(edge,left)
+      if (sill>0) {
+        b.panel(left,right,0,sill,0.021,plaster)
+        b.box(centre,0.072,0.05,width,0.144,0.056,home.wood)
+      }
+      b.panel(left,right,head,home.height,0.021,plaster)
+      edge = right
+    }
+    if (windows) for (let j=windows.length-1; j>=0; j--) {
+      const pane = windows[j], centre = length-pane.u
+      if (door && x<centre) {
+        cut(x,home.width,0,DOOR)
+        door = false
+      }
+      const sill = pane.sill-home.floor, head = pane.head-home.floor
+      cut(centre,pane.width,sill,head)
+      windowFrame(b,home,centre,pane.width,cloth,church,panes,sill,head,!shop && !shed)
+    }
+    if (door) cut(x,home.width,0,DOOR)
+    side(edge,length)
     if (front) {
       const left = x-home.width/2, right = x+home.width/2
-      side(0, left); side(right, length)
-      b.panel(left, right, DOOR, home.height, 0.021, plaster)
       for (const jamb of [left-0.045, right+0.045]) b.box(jamb, DOOR/2, 0.05, 0.09, DOOR, 0.1, home.wood)
       b.box(x, DOOR+0.05, 0.05, home.width+0.18, 0.1, 0.1, home.wood)
       b.box(x, 0.004, 0.068, home.width, 0.008, 0.14, home.trim)
-    } else side(0, length)
+    }
     b.box(length/2, home.height-0.055, 0.047, length, 0.11, 0.068, home.trim)
-    if (length<1.75 || (front && (church || shed))) continue
+    if (windows || length<1.75 || (front && (church || shed))) continue
     const bays = church ? Math.max(1, Math.floor(length/3.02)) : Math.max(1, Math.floor((length-0.32)/(block ? 2.85 : 2.62)))
     const spacing = (length-(church ? 0.68 : 0))/bays
     const width = Math.min(spacing-0.69, church ? 1.35 : block ? 1.57 : home.era === 'Contemporary' ? 1.94 : 1.23)

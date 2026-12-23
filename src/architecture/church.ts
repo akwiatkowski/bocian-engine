@@ -10,10 +10,14 @@ function lancet(wall: Wall, x: number, y: number, width: number, height: number,
   const { b } = wall
   const spring = y + height - width * 0.63
   b.level = 0
-  wall.panel(x, (spring + y) / 2, 0.042, width + 0.34, spring - y + 0.04, style.trim)
+  const clear = wall.windows && !bell && spring>y+0.4
+  if (clear) {
+    wall.aperture(x,(spring+y)/2,width-0.18,spring-y-0.2,0x426378,true)
+    wall.surround(x,(spring+y)/2,width-0.18,spring-y-0.2,0.2,style.trim)
+  } else wall.panel(x, (spring + y) / 2, 0.042, width + 0.34, spring - y + 0.04, style.trim)
   b.tri(wall.at(x - width / 2 - 0.17, spring, 0.042), wall.at(x + width / 2 + 0.17, spring, 0.042),
     wall.at(x, y + height + 0.24, 0.042), style.trim)
-  wall.panel(x, (spring + y) / 2, 0.064, width, spring - y, IRON)
+  if (!clear) wall.panel(x, (spring + y) / 2, 0.064, width, spring - y, IRON)
   b.tri(wall.at(x - width / 2, spring, 0.064), wall.at(x + width / 2, spring, 0.064),
     wall.at(x, y + height, 0.064), IRON)
   b.level = 1
@@ -24,7 +28,7 @@ function lancet(wall: Wall, x: number, y: number, width: number, height: number,
   } else {
     for (const sign of [-1, 1]) {
       const u = x + sign * width * 0.22
-      wall.glass(u, (spring + y) / 2, 0.093, width * 0.36, spring - y - 0.2, 0x426378, true)
+      if (!clear) wall.glass(u, (spring + y) / 2, 0.093, width * 0.36, spring - y - 0.2, 0x426378, true)
       for (let i = 1; i < 4; i++) wall.panel(u, y + i * (spring - y) / 4, 0.105, width * 0.37, 0.063, IRON)
       b.beam(wall.at(x, spring + width * 0.39, 0.12), wall.at(u, spring - 0.11, 0.12), 0.058, 0.058, GILT)
     }
@@ -165,5 +169,6 @@ export function church(walls: Wall[], front: Wall, style: Design, floor: number,
       if (wall !== front && i < bays) lancet(wall, u + step / 2, floor + 1.75, Math.min(1.35, step * 0.5), style.height - 2.78, style, false)
     }
   }
+  for (const wall of walls) if (wall.windows) wall.shell(style,floor)
   tower(front, floor, style, ground)
 }

@@ -69,8 +69,10 @@ export function buildBuildings(world: World, land: Land, b: Batch, buildings: Bu
       const width=Math.min(style.church ? 1.94 : 1.28,front.width-0.28)
       front.opening={u,width}
       const origin=front.point(u,0)
-      entrances.push({ring,origin,yaw:front.yaw,floor:floor+0.055,width,
-        height:style.height/style.floors-0.055,kind:building.kind,era:style.era,
+      // The exterior and the lazily furnished room need the very same apertures.
+      const windows = walls.map(wall => wall.windows ??= [])
+      entrances.push({ring,windows,origin,yaw:front.yaw,floor:floor+0.055,width,
+        height:(style.church ? style.height : style.height/style.floors)-0.055,kind:building.kind,era:style.era,
         wood:style.wood,trim:style.trim,derelict:b.derelict,seed})
       // One open polyline around the perimeter; the hinged leaf fills the gap.
       const index=walls.indexOf(front)

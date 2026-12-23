@@ -5,6 +5,7 @@ import { furnish, type Interior } from './interior'
 import type { Sunlight } from './light'
 import type { WorldState } from './simulation/contracts'
 import { inside, type Ring } from './world'
+import { Windows } from './windows'
 
 const REACH = 2.6 // m: a few steps from the front door
 const CELL = 12 // m: one house frontage per spatial bucket
@@ -24,8 +25,8 @@ export function obstacles(physics:RAPIER.World, walls:Ring[], temporary?:RAPIER.
   }
 }
 
-// Closed leaves share one draw call. Furnishings and their collision shapes exist
-// for a single open or occupied ground floor, never for a neighbourhood.
+// Closed leaves share one draw call. Preview one ground floor through its
+// windows; only add furniture colliders once the door is actually opened.
 export class Doors {
   private cells=new Map<number,number[]>()
   private leaves:T.InstancedMesh
@@ -35,6 +36,8 @@ export class Doors {
   private near=-1
   private steps=-1
   private room?:Interior
+  private windows:Windows
+  private preview=false
   private open=false
   private swing=0
   private homeAxes=new T.Matrix4()
@@ -49,6 +52,7 @@ export class Doors {
     this.scene=scene
     this.physics=physics
     this.homes=homes
+    this.windows=new Windows(scene,homes)
     this.leaves=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshLambertMaterial(),homes.length*PARTS)
     this.leaves.name='Entrance doors'
     this.leaves.castShadow=this.leaves.receiveShadow=true
@@ -97,8 +101,23 @@ export class Doors {
     panel.setRotation({x:0,y:Math.sin(orientation/2),z:0,w:Math.cos(orientation/2)})
   }
 
+  private furnish(index:number) {
+    this.active=index
+    this.room=furnish(this.homes[index])
+    this.scene.add(this.room.group)
+    this.windows.showCards(index,false)
+    this.preview=true
+  }
+
+  private removeFurnitureColliders() {
+    for (const shape of this.temporary) this.physics.removeCollider(shape,false)
+    this.temporary.length=0
+  }
+
   private release() {
     if (!this.room) return
+    this.windows.showCards(this.active,true)
+    this.preview=false
     this.scene.remove(this.room.group)
     const materials=new Set<T.Material>()
     this.room.group.traverse(obj=>{
@@ -110,14 +129,14 @@ export class Doors {
       else materials.add(obj.material)
     })
     for (const material of materials) material.dispose()
-    for (const shape of this.temporary) this.physics.removeCollider(shape,false)
-    this.temporary.length=0
+    this.removeFurnitureColliders()
     this.room=undefined
     this.active=-1
   }
 
   reset() {
-    if (this.active!==-1) {
+    if (this.preview) this.release()
+    else if (this.active!==-1) {
       this.pose(this.active,0)
       this.swing=0
       this.open=false
@@ -138,11 +157,12 @@ export class Doors {
     const i=this.near
     if (i!==this.active) {
       this.reset()
-      this.active=i
       this.near=i
-      this.room=furnish(this.homes[i])
-      this.scene.add(this.room.group)
-      obstacles(this.physics,this.room.walls,this.temporary)
+      this.furnish(i)
+    }
+    if (this.preview) {
+      this.preview=false
+      obstacles(this.physics,this.room!.walls,this.temporary)
       this.physics.step()
     }
     this.open=!this.open
@@ -153,13 +173,14 @@ export class Doors {
   }
 
   illuminate(sky:Sunlight,state:WorldState) {
+    this.windows.illuminate(sky.night,state)
     this.room?.illuminate(sky,state,this.angle)
   }
 
   // Ramp up the entry steps only along the approach. Inside, do not follow the
   // survey slope or reset the camera when snow melts or floodwater moves.
   footing(x:number,z:number,ground:number) {
-    if (this.active>=0) {
+    if (this.active>=0 && !this.preview) {
       const home=this.homes[this.active]
       if (inside(x,z,home.ring)) return home.floor
     }
@@ -173,15 +194,25 @@ export class Doors {
 
   update(dt:number,eye:T.Vector3,yaw:number) {
     const {x,z}=eye
-    if (this.active>=0) {
+    if (this.active>=0 && !this.preview) {
       const home=this.homes[this.active]
       this.indoors=inside(x,z,home.ring)
       if (!this.indoors && (x-home.origin[0])**2+(z-home.origin[1])**2>6**2) this.reset()
       else if (this.swing!==Number(this.open)) {
         this.swing=T.MathUtils.clamp(this.swing+(this.open ? dt : -dt)/OPEN_TIME,0,1)
         this.pose(this.active,this.angle)
-        if (!this.open && !this.swing && !this.indoors) this.release()
+        if (!this.open && !this.swing && !this.indoors) {
+          this.removeFurnitureColliders()
+          this.preview=true
+        }
         this.physics.step()
+      }
+    }
+    if (!this.room || this.preview) {
+      const index=this.windows.nearest(eye,yaw,this.active)
+      if (index!==this.active) {
+        this.release()
+        if (index>=0) this.furnish(index)
       }
     }
     this.near=this.steps=-1
