@@ -1,4 +1,5 @@
 import type { World } from '../world'
+import type { Horizons } from './shade'
 
 // Simulation boundary. Distances are metres, time is in simulated hours since
 // 1 January of year zero (a repeating 365-day calendar), fractions are 0..1.
@@ -50,6 +51,8 @@ export interface Environment {
   retention: Float32Array
   exposure: Float32Array
   shelter: Float32Array
+  sunHours: Float32Array // potential direct sunshine, hours/day
+  shade: Float32Array // fraction blocked by relief, buildings and trees
   // Reused local state arrays in the same units as Weather and Memory.
   temperature: Float32Array
   soil: Float32Array
@@ -110,6 +113,7 @@ export interface Climate {
 }
 export interface Geography {
   barriers?: World['barriers']
+  horizons?: Horizons
   climate?: Climate
   location?: Location
   derelict?: boolean

@@ -192,7 +192,9 @@ export function agriculture(scene:T.Scene,district:District) {
       if (!g.height || !g.density) continue
       const p=crops[crop], k=cell(env,x,z), dry=env.drought[k]
       const shade=id ? 0 : clamp((env.succession[k]-0.14)/0.42)
-      const h=(id ? p.height : 1.15-0.86*shade)*g.height*fade*(1+variation*0.36)*(1-dry*0.3)
+      // Light-limited stands reach less height even in damp soil.
+      const light=1-0.35*env.shade[k]
+      const h=(id ? p.height : 1.15-0.86*shade)*g.height*fade*(1+variation*0.36)*(1-dry*0.3)*light
       const w=p.width*Math.sqrt(g.density)*fade
       const windX=env.windX[k], windZ=env.windZ[k]
       const snow=clamp(env.snow[k]/0.12)

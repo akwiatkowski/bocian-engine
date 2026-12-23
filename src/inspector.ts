@@ -14,6 +14,7 @@ const layers = {
 }
 type Layer = keyof typeof layers
 const scales:Record<Scalar,string[]> = {
+  sunHours:['#272f50','#73768f','#d6b77c','#fff2a1'],
   temperature:['#43499c','#64bcdf','#fbefb2','#eb9053','#ad3644'],
   soil:['#a35b36','#ead89a','#73c6ad','#2453a2'],
   groundwater:['#ae7646','#fae6ac','#35b2bd','#153d88'],

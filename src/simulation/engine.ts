@@ -8,6 +8,7 @@ import { astronomy } from './astronomy'
 import { fronts, STORM_HISTORY } from './fronts'
 import { SiteDetail } from './detail'
 import { snowDrift } from './drifts'
+import { insolation } from './shade'
 import { simplified } from './simplified'
 
 // Art direction: blossom, standing grain, leaf colour and settled snow.
@@ -39,6 +40,7 @@ export class Simulation {
   private readonly location
   private readonly bands
   private readonly drift
+  private readonly sunlight
   private readonly detail
   private drain
   private grow
@@ -61,6 +63,7 @@ export class Simulation {
     this.detail = new SiteDetail(geography,this.grid)
     this.bands = fronts(this.grid,seed)
     this.drift = snowDrift(geography,this.grid)
+    this.sunlight = insolation(this.grid,this.location,geography.horizons)
     this.models = {...simplified,...models}
     this.drain = this.models.drainage(geography,this.grid)
     this.grow = this.models.succession(geography,this.grid)
@@ -188,6 +191,10 @@ export class Simulation {
     if (this.fogOverride!==null) weather.fog = this.fogOverride
     this.models.local(this.grid,weather,this.memory)
     this.bands.history(this.hour,this.memory)
+    this.snapshot = {hours:this.hour,day,daylight:astronomy(this.hour,this.location).daylight,revision:++revision,
+      location:this.location, rewildSince:this.abandonment, detail:this.detail,
+      weather, memory:{...this.memory}, environment:this.grid, scenario, plants:this.models.vegetation}
+    this.sunlight(this.hour,this.snapshot.plants.growth('birch',this.snapshot,0).density)
     // Route the hourly pulse at its boundary on playback AND direct seek.
     // Fractional cloud motion must not change a frozen hydrology tick.
     this.bands.current(this.hour,weather,scenario)
@@ -197,8 +204,5 @@ export class Simulation {
     const minute = Math.floor(this.cursor*60)/60
     if (minute!==this.hour) this.bands.current(minute,weather,scenario)
     this.detail.refresh()
-    this.snapshot = {hours:this.hour,day,daylight:astronomy(this.hour,this.location).daylight,revision:++revision,
-      location:this.location, rewildSince:this.abandonment, detail:this.detail,
-      weather, memory:{...this.memory}, environment:this.grid, scenario, plants:this.models.vegetation}
   }
 }

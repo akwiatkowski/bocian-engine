@@ -6,6 +6,7 @@ import './history.css'
 
 type Metric = keyof HistorySample['values']
 export const scalarLabels:Record<Scalar,string> = {
+  sunHours:'Potential sunshine',
   temperature:'Temperature', rain:'Precipitation', wind:'Wind speed', wetness:'Surface wetness',
   soil:'Soil moisture', groundwater:'Groundwater', drought:'Drought stress', snow:'Snow depth',
   ice:'Lake ice', waterLevel:'Water level', flow:'Routed flow', ponding:'Ponding', flood:'Flood', succession:'Succession',
@@ -19,6 +20,7 @@ const inks:Record<string,string> = { Drought:'#ffcd78', Storm:'#e1b4ef', Flood:'
 
 export function measurement(metric:Metric,value:number) {
   switch (metric) {
+    case 'sunHours': return `${value.toFixed(1)} h/day`
     case 'temperature': return `${value.toFixed(1)} °C`
     case 'soil': return `${value.toFixed(3)} m³/m³`
     case 'snow': case 'ice': case 'ponding': return `${(100*value).toFixed(1)} cm`

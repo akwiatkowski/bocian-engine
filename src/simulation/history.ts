@@ -11,7 +11,7 @@ export interface HistorySite {
 }
 
 export type Scalar = 'temperature'|'rain'|'wind'|'wetness'|'soil'|'groundwater'|'drought'|'snow'|'ice'|
-  'waterLevel'|'flow'|'ponding'|'flood'|'succession'
+  'waterLevel'|'flow'|'ponding'|'flood'|'succession'|'sunHours'
 const hazards = ['Drought','Storm','Flood','Freeze'] as const
 export interface HistorySample {
   hours:number
@@ -56,7 +56,7 @@ function sample(state:WorldState,site:HistorySite):HistorySample {
     soil:grid.soil[i], groundwater:grid.groundwater[i], drought:grid.drought[i], snow:grid.snow[i],
     ice:grid.ice[i], waterLevel:grid.waterLevel[i], flow:grid.flow[i],
     ponding:grid.ponding[i], flood:grid.flood[i], succession:grid.succession[i],
-    heat:state.memory.heat, humidity:state.weather.humidity,
+    heat:state.memory.heat, humidity:state.weather.humidity, sunHours:grid.sunHours[i],
     density:growth?.density, bloom:growth?.bloom, fruit:growth?.fruit,
     height:specimen && 'crop' in specimen ? growth?.height : undefined,
     age:specimen && 'species' in specimen ? treeAge(specimen,hours) : undefined,

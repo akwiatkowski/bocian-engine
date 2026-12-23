@@ -18,6 +18,8 @@ async function build(url: string, search: string) {
   const buffers = new Set<ArrayBufferLike>([district.landing.buffer, district.surface.buffer, district.ground.colors.buffer,
     district.ground.heights.buffer, district.trunks.buffer, district.zones.buffer, district.fieldIds.buffer,
     district.shore.buffer, district.level.buffer, district.lake.buffer, district.clearance.buffer])
+  buffers.add(district.horizons.solid.buffer)
+  buffers.add(district.horizons.leafy.buffer)
   for (const route of district.routes) buffers.add(route.points.buffer)
   for (const tile of district.tiles) {
     for (const data of Object.values(tile.parts)) buffers.add(data.buffer)

@@ -7,10 +7,15 @@ import type { Models } from './models'
 const SPACING = 10
 const NEIGHBOUR = 20 // m, sample terrain on either side of the site
 
+export function environmentSize(source:Geography) {
+  const cols = Math.ceil((source.cols-1)*source.spacing/SPACING)+1
+  const rows = Math.ceil((source.rows-1)*source.spacing/SPACING)+1
+  return {cols,rows,spacing:SPACING}
+}
+
 export function environmentGrid(source:Geography):Environment {
   const {spacing,heights,zones} = source
-  const cols = Math.ceil((source.cols-1)*spacing/SPACING)+1
-  const rows = Math.ceil((source.rows-1)*spacing/SPACING)+1
+  const {cols,rows}=environmentSize(source)
   const layer = () => new Float32Array(cols*rows)
   const retention = layer(), exposure = layer(), shelter = layer()
   const radius = Math.max(1,Math.round(NEIGHBOUR/spacing))
@@ -36,7 +41,7 @@ export function environmentGrid(source:Geography):Environment {
   return {cols,rows,spacing:SPACING,retention,exposure,shelter,temperature:layer(),soil:layer(),
     groundwater:layer(),drought:layer(),snow:layer(),ice:layer(),flood:layer(),wind:layer(),
     windX:layer(),windZ:layer(),rain:layer(),cloud:layer(),wetness:layer(),runoff:layer(),
-    flow:layer(),waterLevel:layer(),bed:layer(),ponding:layer(),succession:layer()}
+    flow:layer(),waterLevel:layer(),bed:layer(),ponding:layer(),succession:layer(),sunHours:layer(),shade:layer()}
 }
 
 // Downscale the accumulated catchment state only at publication time. All

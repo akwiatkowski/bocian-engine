@@ -4,6 +4,8 @@ import type { Style } from './options'
 import { Grid } from './land/grid'
 import type { FieldSite, Location, TreeSite } from './simulation/contracts'
 import { siteLocation } from './simulation/models'
+import { environmentSize } from './simulation/environment'
+import { horizons, type Horizons, type Obstacle } from './simulation/shade'
 import { fieldsFor } from './simulation/plants'
 import { buildBuildings } from './buildings'
 import { buildDiscoveries } from './discoveries'
@@ -160,7 +162,18 @@ export function generate(world: World, style: Style) {
     if (zone & Zone.Water && !(zone & Zone.Road)) landing[k] = 2
     else if (!(zone & Zone.Building)) landing[j*cols+i] = 1
   }
+  const obstacles:Obstacle[]=[]
+  for (const {footprint:ring,height,levels} of world.buildings) {
+    if (ring.length<3) continue
+    let x=0,z=0
+    for (const point of ring) { x+=point[0]; z+=point[1] }
+    // Approximate unmeasured roof height at 3 m per storey, including attic.
+    obstacles.push({x:x/ring.length,z:z/ring.length,ring,height:height ?? ((levels ?? 1)+1)*3})
+  }
+  const survey={cols,rows,spacing:resolution,heights:b.surface.heights,zones}
+  const shade=horizons(survey,environmentSize(survey),obstacles,b.trees)
   return { ...b.finish(), walls, entrances, sites, landing, decks:[...land.decks,...land.bridges], backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
+    obstacles,horizons:shade,
     fields, fieldIds, zones, trees:b.trees, shore:land.shore, level:land.level, lake:land.lake, clearance:new Float32Array(landing.length),
     lights:b.derelict ? [] : lights, chimneys:b.derelict ? [] : b.chimneys,
     soundSites:b.soundSites, climate:world.climate, barriers:world.barriers,
@@ -168,6 +181,8 @@ export function generate(world: World, style: Style) {
     surface:land.heights, routes:land.routes, views:viewpoints(world,land) }
 }
 export interface District {
+  obstacles: Obstacle[]
+  horizons: Horizons
   barriers: World['barriers']
   climate?: World['climate']
   location: Location
