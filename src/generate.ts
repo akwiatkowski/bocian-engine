@@ -5,6 +5,7 @@ import { buildNature } from './nature'
 import { buildSettlement, center, nearestRoad } from './settlement'
 import { buildTerrain, type Deck, type Land, Zone } from './terrain'
 import { buildBanks } from './banks'
+import { buildYards } from './yards'
 import type { Point, World } from './world'
 
 // Viewpoints are derived from the scene. The demo has no list of town-specific coordinates.
@@ -121,6 +122,7 @@ export function generate(world: World, season: Season, style: Style) {
   b.level = 0
   buildBuildings(world,land,b)
   const {lights,walls} = buildSettlement(world,land,b)
+  buildYards(world,land,b)
   buildBanks(world,land,b)
   buildNature(world,land,b)
   for (const {footprint} of world.buildings) {
