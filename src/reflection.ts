@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cameraViewMatrix, float, mix, positionWorld, reflector, texture, uniform, vec2, vec3, vec4, vertexColor } from 'three/tsl'
-import { clamp } from './land/grid'
+import type { District } from './generate'
+import { clamp, Grid } from './land/grid'
 import { cell, type WorldState } from './simulation/contracts'
 
 // The mirror is selected only when the camera or landscape changes. Waves
@@ -11,14 +12,90 @@ export function setWaterTime(scene:T.Scene,seconds:number) {
   if (clock) clock.value = seconds
 }
 
+const FULL = 0.4, SMALL = 0.28 // fractions of drawing-buffer width and height
+const LEVEL_TOLERANCE = 0.65 // metres between coplanar reaches
+type WaterView = {district:District; clock:{value:number}; twilight:{value:number}}
+
+// A sheet spans a whole terrain patch even for a single puddle. Sample the
+// projected water plane against the actual shoreline, not the patch sphere.
+function waterCoverage({ground,clearance,surface}:District) {
+  const grid = new Grid(ground.cols,ground.rows,ground.spacing)
+  const gap = grid.sample(clearance), height = grid.sample(surface)
+  const inverse = new T.Matrix4(), near = new T.Vector3(), far = new T.Vector3()
+  return (camera:T.Camera, level:number, threshold:number) => {
+    inverse.multiplyMatrices(camera.matrixWorld,camera.projectionMatrixInverse)
+    let wet = 0
+    // Equal-area 16 x 16 screen samples, including portrait and orthographic views.
+    for (let y=-15; y<=15; y+=2) for (let x=-15; x<=15; x+=2) {
+      near.set(x/16,y/16,0).applyMatrix4(inverse)
+      far.set(x/16,y/16,1).applyMatrix4(inverse)
+      if (near.y<=level || far.y>level) continue
+      near.lerp(far,(near.y-level)/(near.y-far.y))
+      if (Math.abs(near.x)>grid.halfWidth || Math.abs(near.z)>grid.halfDepth) continue
+      if (gap(near.x,near.z)>=0 || Math.abs(height(near.x,near.z)-level)>=LEVEL_TOLERANCE) continue
+      if (++wet>=threshold) return true
+    }
+    return false
+  }
+}
+
+// Three r180 schedules the base node once per frame with bounces disabled.
+// Gate only its extra scene pass: the material still samples the last texture
+// with this draw's ripple offsets, refraction, Fresnel weight and moon glint.
+function adaptiveMirror(mirror:T.ReflectorNode, seconds:{value:number}, moon:T.Vector4, {district,clock,twilight}:WaterView) {
+  const base = mirror.reflector, render = base.updateBefore.bind(base)
+  const coversScreen = waterCoverage(district)
+  const pose = new T.Matrix4(), projection = new T.Matrix4()
+  const lastMoon = new T.Vector4(), moonDelta = new T.Vector4()
+  const size = new T.Vector2(), lastSize = new T.Vector2()
+  let lastCamera:T.Camera | undefined
+  let dirty = true, lastTime = 0, hours = 0, light = 0
+  base.updateBefore = frame => {
+    const camera = frame.camera!
+    frame.renderer!.getDrawingBufferSize(size)
+    const changed = dirty || camera!==lastCamera || !projection.equals(camera.projectionMatrix) || !size.equals(lastSize)
+    const age = seconds.value-lastTime
+    if (changed || !pose.equals(camera.matrixWorld)) {
+      // Switch near 4% coverage. A dead band on continuous moves avoids
+      // reallocating the target when a bank oscillates across a sample.
+      let threshold = 10
+      if (!changed && age>0) threshold = base.resolutionScale===FULL ? 6 : 14
+      base.resolutionScale = coversScreen(camera,mirror.target.position.y,threshold) ? FULL : SMALL
+    } else {
+      const interval = base.resolutionScale===FULL ? 1/12 : 1/4 // seconds for moving scenery
+      const elapsed = clock.value-hours
+      if (base.hasOutput && age>=0 && age<interval && elapsed>=0 && elapsed<1/60 &&
+          Math.abs(twilight.value-light)<0.01 && moonDelta.subVectors(moon,lastMoon).lengthSq()<0.01**2) return
+    }
+    // Three keeps a strong map of targets keyed by virtual camera. The cached
+    // image is view-specific; release its target when replacing the camera.
+    if (lastCamera && lastCamera!==camera) {
+      for (const target of base.renderTargets.values()) target.dispose()
+      base.renderTargets.clear()
+    }
+    lastCamera = camera
+    pose.copy(camera.matrixWorld)
+    projection.copy(camera.projectionMatrix)
+    lastSize.copy(size)
+    lastMoon.copy(moon)
+    lastTime = seconds.value
+    hours = clock.value
+    light = twilight.value
+    dirty = false
+    return render(frame)
+  }
+  return () => { dirty = true }
+}
+
 // One mirror for the nearest reach, not one extra scene pass per pond. Coplanar
 // tiles share it. A more distant reach at another level uses its own water colour.
-export function reflection(scene: T.Scene, water: T.Mesh[], moonlight=new T.Vector4(0,0,0,0)) {
-  const mirror = reflector({resolutionScale:0.4, bounces:false})
+export function reflection(scene: T.Scene, water: T.Mesh[], moonlight=new T.Vector4(0,0,0,0), viewSettings?:WaterView) {
+  const mirror = reflector({resolutionScale:FULL, bounces:false})
   mirror.target.rotation.x = -Math.PI/2
   scene.add(mirror.target)
   const direction = uniform(new T.Vector2()), strength = uniform(0)
   const time = uniform(0)
+  const invalidate = viewSettings && adaptiveMirror(mirror,time,moonlight,viewSettings)
   clocks.set(scene,time)
   const depth = attribute('waterDepth','float').max(0)
   const across = vec2(direction.y.negate(),direction.x)
@@ -111,6 +188,7 @@ export function reflection(scene: T.Scene, water: T.Mesh[], moonlight=new T.Vect
       }
       pigments.needsUpdate = true
     }
+    if (revision!==state.revision) invalidate?.()
     if (revision!==state.revision || previous!==k) {
       revision = state.revision
       previous = k
@@ -131,10 +209,11 @@ export function reflection(scene: T.Scene, water: T.Mesh[], moonlight=new T.Vect
         plane = level
       }
     }
+    if (distance===155 || mirror.target.position.y!==plane) invalidate?.()
     mirror.target.position.y = plane
     for (const {mesh,original,sphere} of reaches) {
       const level = sphere.center.y+mesh.position.y
-      mesh.material = mesh.visible && distance<155 && eye.y>level && Math.abs(plane-level)<0.65 ? reflected : original
+      mesh.material = mesh.visible && distance<155 && eye.y>level && Math.abs(plane-level)<LEVEL_TOLERANCE ? reflected : original
     }
   }
 }

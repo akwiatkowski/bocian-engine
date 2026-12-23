@@ -107,7 +107,7 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
     if (level!==0) tiles.push({x,z,level,group})
   }
   const moonlight=new T.Vector4(0,0,0,0)
-  const reflect = reflection(scene,water,moonlight)
+  const reflect = reflection(scene,water,moonlight,{district,clock,twilight})
   const canopy = vegetation(scene,stands,district)
   const shore = lakeLife(scene,district)
   const crops = agriculture(scene,district)
