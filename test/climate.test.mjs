@@ -24,6 +24,16 @@ test('survey normals alter the annual cycle but preserve a deterministic rewind 
   assert.ok(sim.state.memory.snow>0.3)
 })
 
+test('winter in the bundled snowy climate keeps pond ice and ground cover until a thaw',()=>{
+  const sim=new Simulation(geography(district),15*24+12)
+  const {snow,ice}=sim.state.memory
+  assert.ok(snow>0.04 && ice>0.12,`snow ${snow} m, pond ice ${ice} m`)
+  sim.setScenario('thaw')
+  assert.ok(sim.state.memory.snow<snow && sim.state.memory.ice<ice)
+  sim.resetWeather()
+  assert.equal(sim.state.memory.snow,snow)
+})
+
 test('hot arid and cold wet surveys at the same latitude give different habitats',()=>{
   function site(temperature,precipitation,windSpeed) {
     const daily={temperatureMean:Array(365).fill(temperature),precipitation:Array(365).fill(precipitation)}

@@ -61,6 +61,12 @@ const weather:Models['weather'] = (hour, seed, scenario, location=siteLocation()
       const low=normal(daily?.temperatureMin,day,365) ?? mean-4
       const cycle=Math.cos(TAU*(localHour-15)/DAY)
       temperature=mean+(air-0.5)*7+cycle*Math.max(0,cycle>0 ? high-mean : mean-low)
+      // A 30-year average blends snow-free and snowy winters. Model B's
+      // reference winter represents the cold branch: approach the original
+      // -4 °C daily mean only where the local normal reports persistent snow
+      // (20 cm). Warm or snow-free regions keep their own seasonal cycle.
+      const pack=normal(weekly?.snowDepth,day,52)
+      if (pack && mean<4) temperature-=clamp(pack/0.2)*clamp((4-mean)/4)*Math.max(0,mean+4)
     }
     const dailyMm=normal(daily?.precipitation,day,365)
     // Two fronts/day, six wet hours on 26% of fronts. Unit-mean intensity
