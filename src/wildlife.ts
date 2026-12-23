@@ -17,12 +17,15 @@ const BLOCKED = Zone.Rail | Zone.Building | Zone.Road
 const alarmRange = { roe:8, boar:7, fox:6, crane:10, stork:9, duck:5 }
 const runningSpeed = { roe:9, boar:6.5, fox:7.5, crane:10, stork:10, duck:12 }
 export interface Voice {
+  id:number
+  season:Passage
   kind:Kind
   position:T.Vector3
   spread:number
   feed:number
 }
 interface Animal extends Pose {
+  id:number
   position:T.Vector3
   originX:number; originZ:number; bearing:number
   targetX:number; targetZ:number; active:boolean
@@ -113,7 +116,8 @@ function populate(district:District,land:Habitat) {
       const migrantOnly=i>=count || !land.clear(kind,u,v,true)
       if (migrantOnly && !migrant) continue
       const phase=rng()*TAU
-      const animal:Animal={kind,x:u,z:v,homeX:u,homeZ:v,heading,direction:heading,phase,
+      // Population order is deterministic; the nearby voice list is not.
+      const animal:Animal={id:animals.length+1,kind,x:u,z:v,homeX:u,homeZ:v,heading,direction:heading,phase,
         position:new T.Vector3(),originX:u,originZ:v,bearing:heading,targetX:u,targetZ:v,
         leader,rank:i,migrantOnly,season:'away',active:false,
         male:i===0, scale:(i ? 0.86 : 1.04)+rng()*0.1, turn:leader?.turn ?? (rng()<0.5 ? -1 : 1),

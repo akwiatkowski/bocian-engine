@@ -1,0 +1,45 @@
+#open-journal { width: 100%; color: var(--gold); margin: 0 0 10px; }
+#journal {
+  width: min(94vw, 540px);
+  max-height: 92dvh;
+  padding: clamp(14px, 4vw, 25px);
+  background: #122a28f2;
+  color-scheme: dark;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+#journal h2, #journal h3 { font: 500 26px/1 Georgia, serif; margin: 0; }
+#journal h3 { margin-top: 20px; font-size: 21px; }
+#journal time, #journal label { color: #ffcd78; font-size: 13px; }
+#journal label { margin: 12px 0 6px; gap: 5px; }
+#journal select, #journal textarea {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  padding: 8px;
+  border: 1px solid #fff4;
+  border-radius: 9px;
+  color: #fffbed;
+  background: #112421;
+}
+#journal textarea { resize: vertical; line-height: 1.55; }
+#journal button { background: #ffffff10; font-size: 12px; height: 34px; padding: 0 12px; }
+#journal button:hover { background: #ffffff21; }
+#journal #journal-save { color: #173531; background: #ffcd78; flex-shrink: 0; }
+#journal #journal-save:hover { background: #fffbed; }
+#journal #journal-save:disabled { opacity: 0.6; cursor: not-allowed; }
+#journal [role=status] { text-align: right; font-size: 12px; color: #b7dce0; }
+#journal p, #journal caption { color: #d3ddc9; margin: 6px 0; font-size: 12px; text-align: left; }
+#journal table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; }
+#journal th, #journal td { padding: 6px 1px; border-bottom: 1px solid #fff3; text-align: center; }
+#journal tr > :first-child { color: #ffcd78; text-align: left; width: 14%; }
+#journal thead th { color: #b7dce0; background: #112421; }
+#journal ol { padding: 0; list-style: none; font-size: 13px; }
+#journal li { border-top: 1px solid #fff3; padding-block: 10px; white-space: pre-wrap; }
+#journal li button { display: inline-flex; margin: 6px 6px 0 0; }
+#journal li button:last-child, #journal #journal-clear { color: #ffc1a8; }
+@media (max-width: 410px) {
+  #journal table { font-size: 11px; }
+  #journal :is(textarea, select) { font-size: 16px; }
+}

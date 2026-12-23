@@ -12,6 +12,7 @@ import { panorama } from './panorama'
 import { life } from './life'
 import { exploration } from './explore'
 import { wildlife } from './wildlife'
+import { journal } from './journal'
 import { railTraffic } from './trains'
 import { graphics } from './quality'
 import { SEASON_DAY, Simulation } from './simulation/engine'
@@ -107,6 +108,7 @@ function show(district: District) {
     nav.restore(JSON.parse(pose))
   }
   const controls = panorama(nav,district,engine,settings.style,()=>lightingMode)
+  const notes = journal(district,nav,engine)
   document.querySelector<HTMLButtonElement>('#lab')!.onclick = () => lab.openLab(engine,nav,district,renderer)
   document.querySelector('h1')!.textContent = district.name
   document.title = `Bocian · ${district.name}`
@@ -217,7 +219,10 @@ function show(district: District) {
       const outside=nav.mode==='walk' && !nav.doors.indoors
       // Orthographic zoom changes the frustum, not its 800 m camera offset.
       const voices=animals(elapsedDraw,state,plan ? anchor : camera.position,outside,outside && nav.sprinting)
-      if (!shot) sound(camera,state,night,clock.hours,voices)
+      if (!shot) {
+        notes.observe(voices,state)
+        sound(camera,state,night,clock.hours,voices)
+      }
       if (quality.effects) {
         let post = lenses.get(camera)
         if (!post) {

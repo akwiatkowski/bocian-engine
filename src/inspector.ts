@@ -205,6 +205,10 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement,eng
     if (x<west || z<north || x>west+span || z>north+span) center()
     moved = true
   }
+  document.addEventListener('bocian:revisit',event=>{
+    const point=(event as CustomEvent<{x:number;z:number;tree:number}>).detail
+    select(point.x,point.z,point.tree)
+  })
   function pickTree(east:number,south:number,radius:number) {
     let index = -1
     let nearest = radius*radius
@@ -402,6 +406,7 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement,eng
     if (moved) {
       history.select({x,z,water,lake:!!district.lake[i],specimen},name)
       sight.select(x,z)
+      document.dispatchEvent(new CustomEvent('bocian:site',{detail:{x,z,tree,field}}))
     }
     localValues({
       'Temperature': measurement('temperature',grid.temperature[local]), 'Soil moisture': measurement('soil',grid.soil[local]),
