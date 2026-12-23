@@ -1,5 +1,5 @@
 import type { Navigation } from './navigation'
-import { seasons, type Season, type Style } from './options'
+import { seasons, styles, type Season, type Style } from './options'
 
 // A world rebuild changes geometry (e.g. ice), so return to the same viewpoint
 // through Navigation's safe landing search rather than restoring an old eye Y.
@@ -29,4 +29,5 @@ export function panorama(nav:Navigation, season:Season, style:Style, lighting:()
     return select
   }
   choose('Season',seasons,season)
+  choose('Style',styles,style)
 }

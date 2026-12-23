@@ -138,8 +138,9 @@ export function generate(world: World, season: Season, style: Style) {
     if (zone & Zone.Water && !(zone & Zone.Road) && !land.ice?.[j*cols+i]) landing[j*cols+i] = 2
     else if (!(zone & Zone.Building)) landing[j*cols+i] = 1
   }
-  return { ...b.finish(), lights, walls, landing, decks:land.decks, backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
-    surface:land.heights, chimneys:b.chimneys, views:viewpoints(world,land) }
+  return { ...b.finish(), walls, landing, decks:land.decks, backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
+    lights:b.derelict ? [] : lights, chimneys:b.derelict ? [] : b.chimneys,
+    surface:land.heights, views:viewpoints(world,land) }
 }
 export interface District {
   backdrop?: World['backdrop']

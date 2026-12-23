@@ -1,6 +1,6 @@
 import { ShapeUtils, Vector2 } from 'three'
 import type { Batch, Vec } from '../batch'
-import { type Height, type Point, type Ring, type World } from '../world'
+import { random, type Height, type Point, type Ring, type World } from '../world'
 import { Grid, Zone } from './grid'
 
 const PAVING = {
@@ -12,16 +12,19 @@ const PLATFORM = 0.83
 const RAIL_OFFSET = 0.75
 
 export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height, shore: Height, zone: Height, heights: Float32Array) {
+  const heritage = b.style==='Heritage', reclaimed = b.style==='Rewilded'
+  const growth = random(16383) // separate from the architectural seed
   for (const road of world.roads) {
     const { width, path, highway, surface } = road
     const half = width / 2
-    const paved = surface === 'asphalt' || surface === 'concrete' || surface === 'paving_stones'
+    const paved = !heritage && (surface === 'asphalt' || surface === 'concrete' || surface === 'paving_stones')
     const snow = b.season === 'winter'
     const cleared = paved && (width >= 5 || highway === 'residential')
     const color = snow ? (cleared ? 0x9ca5aa : 0xe0e7eb)
+      : reclaimed ? 0x757555 : b.derelict ? 0x766e5e
       : paved ? (surface === 'asphalt' ? PAVING.asphalt : PAVING.concrete)
       : surface === 'gravel' ? PAVING.gravel : PAVING.soil
-    const major = paved && width >= 6
+    const major = paved && width >= 6 && !reclaimed
     const track = highway === 'track' || (!paved && width >= 2.4)
     const top = 0.065 + Math.min(width, 10) * 0.006
     const kerb = paved && (highway === 'residential' || highway === 'footway')
@@ -74,6 +77,23 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
             [a.x + dx * to, middleA[1] + 0.018 + dy * to, a.z + dz * to], 0.135, 0.018, PAVING.paint)
         }
       }
+      if (!bridge && b.derelict && growth() < (reclaimed ? 0.87 : 0.29)) {
+        // Cracked asphalt gives way to woody growth from the edges inwards.
+        b.level=1
+        const side = growth()>0.5 ? 1 : -1
+        const offset = side*half*(0.5+growth()*0.5)
+        const crack = a.point(offset,top+0.044)
+        b.beam(crack,c.point(-offset*growth(),top+0.044),0.055,0.014,0x443f34)
+        const [x,y,z] = crack
+        const size = (reclaimed ? 0.42 : 0.12)*(1+growth())
+        b.blob(x,y,z,size*1.5,size,size, snow ? 0xc9d1c9 : 0x62783f)
+        if (reclaimed && Math.abs(offset)>1.4 && growth()<0.18) {
+          b.cone(x,y+0.96,z,0.09,2.1,0x64473b)
+          b.trunk(x,z,0.09)
+          b.blob(x,y+1.85,z,0.68,1.15,0.71,snow ? 0xabbcab : 0x668042)
+        }
+        b.level=0
+      }
       if (bridge) drawBridge(b, a, c, half, top)
     })
     // Round the exposed wedges at junctions between separate ways.
@@ -119,7 +139,7 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
         }
       }
     })
-    if (electrified) drawOverhead(b, grid, path, grade, zone)
+    if (electrified && !heritage) drawOverhead(b, grid, path, grade, zone)
   }
   for (const { area, path } of world.platforms) {
     drawPlatform(b, grid, grade, path, area)

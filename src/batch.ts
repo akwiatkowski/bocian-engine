@@ -105,15 +105,16 @@ export class Batch {
 
   window(x: number, y: number, z: number, w: number, h: number, d: number, color: number, yaw = 0) {
     matrix.makeRotationY(yaw)
-    this.instance('window', x, y, z, w, h, d, color)
+    this.instance(this.derelict ? 'box' : 'window', x, y, z, w, h, d, this.derelict ? 0x233134 : color)
   }
 
   lamp(x:number, y:number, z:number) {
     matrix.identity()
-    this.instance('lamp',x,y,z,0.35,0.54,0.35,0xffebb2)
+    this.instance(this.derelict ? 'box' : 'lamp',x,y,z,0.35,0.54,0.35,this.derelict ? 0x54605c : 0xffebb2)
   }
 
   pool(x: number, y: number, z: number, radius: number) {
+    if (this.derelict) return
     matrix.identity()
     this.instance('pool', x, y + 0.11, z, radius, 1, radius, 0xffb358)
   }
