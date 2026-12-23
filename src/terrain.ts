@@ -4,6 +4,7 @@ import { Grid, Zone, clamp } from './land/grid'
 import { buildTransport } from './land/transport'
 import { smoothRails, type TrainRoute } from './land/rail'
 import { FLOOD_BAND } from './seasons'
+import { addRelief, mix, noise } from './relief'
 
 export { Zone }
 export interface Deck {
@@ -67,6 +68,8 @@ export function buildTerrain(world: World, b: Batch): Land {
   const heights = new Float32Array(grid.length)
   const colors = new Uint32Array(grid.length)
   const jitter = random(32457)
+  // Each valley sample is consumed once. Keep the uncut grade for relief.
+  const transportGrade = valley
   for (let row = 0, i = 0; row < rows; row++) {
     const z = row * resolution - grid.halfDepth
     for (let col = 0; col < cols; col++, i++) {
@@ -76,10 +79,10 @@ export function buildTerrain(world: World, b: Batch): Land {
       const route = Math.min(1, corridor[i])
       const rolling = grade[i] + (valley[i] - grade[i]) * Math.max(0, corridor[i] - 1)
       let y = rolling
-      grade[i] = rolling
+      transportGrade[i] = rolling
       if (d < BANK) {
         // Cut the channel under the deck, not into the road's elevation profile.
-        grade[i] = Math.max(rolling, water + 1.35 - Math.max(0, d) * 0.12)
+        transportGrade[i] = Math.max(rolling, water + 1.35 - Math.max(0, d) * 0.12)
         if (d < 0) {
           y = water + Math.max(-2.6, d * 0.3)
         } else {
@@ -87,7 +90,7 @@ export function buildTerrain(world: World, b: Batch): Land {
           const bank = water + Math.min(0.55, d * 0.3)
           y = bank + (rolling - bank) * blend * blend * (3 - 2 * blend)
           if (d < 2 * resolution) y = Math.max(y, water + d * 0.08)
-          y += (grade[i] - y) * route * clamp(d / 3.5)
+          y += (transportGrade[i] - y) * route * clamp(d / 3.5)
         }
       }
       const patch = noise(x / 33, z / 33) * 0.68 + noise(x / 9, z / 9) * 0.32
@@ -98,7 +101,7 @@ export function buildTerrain(world: World, b: Batch): Land {
       // flood or a filled depression can put water above the terrain.
       if (d >= 0) level[i] = d<FLOOD_BAND ? Math.min(water,y-0.01) : y-1
       heights[i] = d < 0 ? water : y
-      if (flags & (Zone.Road | Zone.Rail)) heights[i] = grade[i] + (flags & Zone.Rail ? 0.17 : 0.08)
+      if (flags & (Zone.Road | Zone.Rail)) heights[i] = transportGrade[i] + (flags & Zone.Rail ? 0.17 : 0.08)
       let palette = grass[i] ? PALETTE.grass : PALETTE.meadow
       let tone = patch + fleck * 0.24
       if (flags & Zone.Forest) palette = PALETTE.forest
@@ -122,8 +125,9 @@ export function buildTerrain(world: World, b: Batch): Land {
   }
   b.level = 0
   b.ground(ground, colors, cols, rows, resolution)
+  addRelief(world, grid, b, grade, {heights, shore, level, zone}, corridor, BANK)
   const bridges: Deck[] = []
-  const routes = buildTransport(world, b, grid, grid.sample(grade), grid.sample(shore), zone, heights, bridges)
+  const routes = buildTransport(world, b, grid, grid.sample(transportGrade), grid.sample(shore), zone, heights, bridges)
   const decks: Deck[] = []
   function deck(start: Point, end: Point, halfWidth: number, y: number) {
     decks.push({start,end,halfWidth,y})
@@ -234,22 +238,3 @@ function mapWater(world: World, grid: Grid, grade: Float32Array, valley: Float32
   return { shore, level, lake }
 }
 
-function mix(a: number, b: number, t: number) {
-  const r = (a >> 16) + ((b >> 16) - (a >> 16)) * t
-  const g = ((a >> 8) & 255) + (((b >> 8) & 255) - ((a >> 8) & 255)) * t
-  const blue = (a & 255) + ((b & 255) - (a & 255)) * t
-  return (r << 16) | (g << 8) | blue
-}
-
-function lattice(x: number, z: number) {
-  const n = Math.imul(x, 374761393) + Math.imul(z, 668265263)
-  return (Math.imul(n ^ (n >>> 13), 1274126177) >>> 0) / 4294967296
-}
-
-function noise(x: number, z: number) {
-  const i = Math.floor(x), j = Math.floor(z)
-  const u = x - i, v = z - j
-  const a = lattice(i, j) * (1 - u) + lattice(i + 1, j) * u
-  const b = lattice(i, j + 1) * (1 - u) + lattice(i + 1, j + 1) * u
-  return a + (b - a) * v
-}
