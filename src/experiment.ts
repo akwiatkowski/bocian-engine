@@ -12,8 +12,8 @@ export let restored:ExperimentState|undefined
 
 // Keep the bytes that actually built the landscape. Saving neither requires a
 // network connection nor risks picking up a newer survey at the same address.
-export async function experimentScene(query:URLSearchParams) {
-  restored = undefined
+export async function experimentScene(query:URLSearchParams,recovery?:ExperimentState) {
+  restored = recovery
   const id = query.get('experiment')
   if (id!==null) {
     if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error('Invalid experiment identifier.')
@@ -21,7 +21,7 @@ export async function experimentScene(query:URLSearchParams) {
     if (!cached) throw new Error('Experiment no longer in this browser. Reopen the saved file.')
     const {scene,state} = await readExperiment(await cached.blob())
     // A style change has its own, more recent timeline, pose and playback handoff.
-    if (!query.has('hours')) restored = state
+    if (!recovery && !query.has('hours')) restored = state
     return scene
   }
   if (query.has('local')) {
@@ -160,13 +160,17 @@ export function experimentPanel({scene,engine,nav,explore,style,lighting,load,jo
     status.textContent = 'View pinned. Save the experiment to keep it in a file.'
   }
 
+  // Recovery keeps the original scene URL and the device-local journal.
+  function snapshot():ExperimentState {
+    return {hours:engine.hours,timeline:engine.timeline,fog:engine.fog,
+      rewildSince:engine.state.rewildSince,rate:Number(speed.value),playing:engine.speed>0,style,light:lighting(),
+      pose:nav.pose(),bookmarks,visited:[...visited],journal:null}
+  }
   save.onclick = async ()=>{
     save.disabled = true
     try {
       await engine.whenSettled()
-      const file = await experimentFile(scene,{hours:engine.hours,timeline:engine.timeline,fog:engine.fog,
-        rewildSince:engine.state.rewildSince,rate:Number(speed.value),playing:engine.speed>0,style,light:lighting(),
-        pose:nav.pose(),bookmarks,visited:[...visited],journal:journal?.snapshot() ?? null})
+      const file = await experimentFile(scene,{...snapshot(),journal:journal?.snapshot() ?? null})
       const link = document.createElement('a')
       link.href = URL.createObjectURL(file)
       link.download = 'bocian-experiment.json'
@@ -204,4 +208,5 @@ export function experimentPanel({scene,engine,nav,explore,style,lighting,load,jo
       open.disabled = false
     }
   }
+  return snapshot
 }

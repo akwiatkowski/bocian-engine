@@ -18,6 +18,8 @@ import { journal,readJournal,writeJournal,validateJournal } from './journal'
 import { experimentPanel,experimentScene,experimentClock,restored } from './experiment'
 import { railTraffic } from './trains'
 import { graphics } from './quality'
+import { recoveryHandler, takeRecovery } from './recovery'
+import { fitInstanceBlocks } from './webglInstances'
 import { SEASON_DAY } from './simulation/engine'
 import { LiveClock } from './simulation/live'
 import type { InitialClock } from './simulation/protocol'
@@ -33,16 +35,18 @@ const main = document.querySelector('main')!
 const loading = document.querySelector<HTMLElement>('#loading')!
 const help = document.querySelector('dialog')!
 const stats = document.querySelector<HTMLOutputElement>('#stats')!
-const renderer = new T.WebGPURenderer({canvas,antialias:true,powerPreference:'high-performance'})
+const recovery = takeRecovery(sessionStorage,location.href)
+const query = new URLSearchParams(location.search)
+const forceWebGL = !!recovery || query.get('backend')==='webgl2'
+const renderer = new T.WebGPURenderer({canvas,antialias:true,powerPreference:'high-performance',forceWebGL})
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = T.PCFShadowMap
 const places = document.querySelector<HTMLElement>('#places')!
 const modes = document.querySelectorAll<HTMLButtonElement>('#modes button')
 const lights = document.querySelectorAll<HTMLButtonElement>('#light button')
 const weather = document.querySelector<HTMLButtonElement>('#wet')!
-const query = new URLSearchParams(location.search)
 const settings = options(query)
-let lightingMode = query.has('light') ? Number(query.get('light')) : AUTO_LIGHT
+let lightingMode = recovery?.light ?? (query.has('light') ? Number(query.get('light')) : AUTO_LIGHT)
 
 function initialClock():InitialClock {
   if (restored) return experimentClock(restored)
@@ -116,7 +120,7 @@ async function show(district:District,survey:Blob) {
     nav.restore(JSON.parse(pose))
   }
   const controls = panorama(nav,district,engine,settings.style,()=>lightingMode)
-  experimentPanel({scene:survey,engine,nav,explore,style:settings.style,lighting:()=>lightingMode,load,
+  const snapshot = experimentPanel({scene:survey,engine,nav,explore,style:settings.style,lighting:()=>lightingMode,load,
     journal:{snapshot:()=>readJournal(district),validate:validateJournal,restore:value=>writeJournal(district,value)}})
   const notes = journal(district,nav,engine)
   document.querySelector<HTMLButtonElement>('#lab')!.onclick = () => lab.openLab(engine,nav,district,renderer)
@@ -168,11 +172,33 @@ async function show(district:District,survey:Blob) {
   let previous = performance.now(), since = previous, count = 0, oldRange = 0
   let first = true
   let lastFrame = 0, night = 0, lastHours = -1
-  let motionSeconds = 0
+  let motionSeconds = recovery?.motionSeconds ?? 0
+  if (recovery) drive(0,engine.state)
+  const recover = recoveryHandler(sessionStorage,location.href,!!recovery,()=>{
+    const saved=snapshot()
+    if (lab.livePose) saved.pose=lab.livePose
+    return {...saved,motionSeconds}
+  },()=>location.reload(),message=>{
+    const notice=document.createElement('dialog')
+    notice.textContent=message
+    const retry=document.createElement('button')
+    retry.textContent='Retry graphics'
+    retry.onclick=()=>location.reload()
+    notice.append(retry)
+    document.body.append(notice)
+    notice.showModal()
+  })
+  renderer.onDeviceLost=info=>{
+    renderer._isDeviceLost=true
+    recover(info.message || info.reason || 'Graphics device lost')
+  }
   let previewing = false
   function frame(now: number) {
+    if (renderer._isDeviceLost) return
     const elapsed = (now-previous)/1000
     const shot = lab.sample
+    const layers=shot && lab.layers
+    layers?.begin()
     const paused = document.hidden || !!document.querySelector('dialog[open]')
     const clock = shot?.simulation ?? engine
     const state = shot ? clock.state : engine.update(paused ? 0 : elapsed)
@@ -185,6 +211,7 @@ async function show(district:District,survey:Blob) {
       previewing=!!shot
       dirty=true
     }
+    layers?.mark('terrain')
     if (!shot) motionSeconds+=elapsed
     drive(motionSeconds,state)
     const camera = nav.update(paused || shot ? 0 : Math.min(elapsed,0.06),!!shot)
@@ -204,6 +231,7 @@ async function show(district:District,survey:Blob) {
       const elapsedDraw=lastFrame && !paused && !shot ? (now-lastFrame)/1000 : 0
       lastFrame=now
       const plan = nav.mode === 'plan'
+      layers?.mark('navigation')
       if (changed || skyChanged) {
         lastHours = clock.hours
         sky = light(camera.position,anchor,range,lightingMode,state,lastHours)
@@ -215,6 +243,7 @@ async function show(district:District,survey:Blob) {
         fog.density += state.weather.fog*(plan ? 0.0011 : 0.016*Math.min(1,90/Math.max(1,range)))
         air(camera.position,anchor,sky,state)
       }
+      layers?.mark('lighting')
       if (changed) {
         weather.setAttribute('aria-pressed',String(state.scenario==='rain'))
         detail(camera,plan ? anchor : camera.position,plan ? range*0.55 : camera.position.y-anchor.y,state,quality)
@@ -224,14 +253,18 @@ async function show(district:District,survey:Blob) {
         dirty = false
       }
       nav.doors.illuminate(sky,state)
+      layers?.mark('landscape')
       if (!shot) controls(camera)
       storm(state,clock.hours,motionSeconds,camera.position,anchor,night,!!shot)
       animate(motionSeconds,night,state)
+      layers?.mark('weather')
       const outside=nav.mode==='walk' && !nav.doors.indoors
       // Orthographic zoom changes the frustum, not its 800 m camera offset.
       const voices=animals(elapsedDraw,state,plan ? anchor : camera.position,outside,outside && nav.sprinting)
-      water(state,motionSeconds,camera.position,voices)
       fauna(state,clock.hours,motionSeconds,camera.position)
+      layers?.mark('fauna')
+      water(state,motionSeconds,camera.position,voices)
+      layers?.mark('water')
       if (!shot) {
         notes.observe(voices,state)
         sound(camera,state,night,clock.hours,voices)
@@ -244,6 +277,7 @@ async function show(district:District,survey:Blob) {
         }
         post.render()
       } else renderer.render(scene,camera)
+      layers?.mark('submit')
       shot?.afterRender()
       if (first) {
         first = false
@@ -277,10 +311,11 @@ filePicker.onchange = async () => {
   location.assign('?local')
 }
 async function start() {
-  const scene = await experimentScene(query)
+  const scene = await experimentScene(query,recovery)
   const url = URL.createObjectURL(scene)
   try {
     const [district] = await Promise.all([load(url),renderer.init(),RAPIER.init()])
+    fitInstanceBlocks(renderer)
     await show(district,scene)
   } finally {
     URL.revokeObjectURL(url)

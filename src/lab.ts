@@ -1,16 +1,19 @@
 import type * as T from 'three/webgpu'
 import type { District } from './generate'
-import type { Mode, Navigation } from './navigation'
+import type { Mode, Navigation, Pose } from './navigation'
 import type { Memory, Weather } from './simulation/contracts'
 import type { Simulation } from './simulation/engine'
 import type { LiveClock } from './simulation/live'
 import { DAY, YEAR } from './simulation/models'
 import { changedPercent, compareAt, trial, type Route } from './scenarios'
+import { LayerTimings } from './layerTimings'
 import './lab.css'
 
 // A rendered frame, not just a browser animation tick. Resolve before the
 // compositor clears the WebGPU/WebGL drawing buffer so we can copy its pixels.
 export let sample:{simulation:Simulation; afterRender():void}|undefined
+export let livePose:Pose|undefined
+export let layers:LayerTimings|undefined
 
 // Capture CPU costs from the actual publication, not from a subsequent idle
 // frame or the async PNG encoder. Supplied by the live renderer and lab.
@@ -46,6 +49,7 @@ type View = {index:number; mode:Mode}
 
 async function photograph(simulation:Simulation,nav:Navigation,view:View,renderer:T.WebGPURenderer,
                           image:CanvasRenderingContext2D,signal:AbortSignal) {
+  layers=new LayerTimings()
   // The new shoreline must be applied before Navigation looks for dry footing.
   await frame(simulation,signal)
   nav.mode = view.mode
@@ -72,7 +76,7 @@ async function photograph(simulation:Simulation,nav:Navigation,view:View,rendere
   if (flat) throw new Error('Empty frame: the renderer produced a single colour')
   const {drawCalls,triangles} = renderer.info.render
   return {pixels,shot:{png:image.canvas.toDataURL(),pose:nav.pose(),intervals,drawCalls,triangles,memory:memory(renderer),
-    simulationMs:{...simulation.costs},terrain:{...terrainCosts}}}
+    simulationMs:{...simulation.costs},terrain:{...terrainCosts},layerMs:layers.average()}}
 }
 
 async function compareView(playback:Simulation,seek:Simulation,nav:Navigation,view:View,
@@ -86,6 +90,7 @@ async function compareView(playback:Simulation,seek:Simulation,nav:Navigation,vi
 }
 
 interface Shot {
+  layerMs:Record<string,number>
   simulationMs:Simulation['costs']
   terrain:typeof terrainCosts
   png:string
@@ -175,8 +180,12 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
         <dt>Clock / fronts / shade</dt><dd></dd>
         <dt>Drainage / succession</dt><dd></dd>
         <dt>Terrain · updated patches</dt><dd></dd>
+        <dt>CPU · terrain / navigation</dt><dd></dd>
+        <dt>Lighting / landscape</dt><dd></dd>
+        <dt>Weather / fauna / water</dt><dd></dd>
+        <dt>Render submission</dt><dd></dd>
       </dl>
-      <p>Frame intervals exclude warm-up and capture. A pixel counts as changed above 16/255 in any RGB channel. Moving water and wind can differ. Review changes over ${REVIEW_PERCENT}%.</p>
+      <p>Layer costs are CPU milliseconds per seek frame including setup, not GPU timings. Frame intervals exclude warm-up and capture. A pixel counts as changed above 16/255 in any RGB channel. Moving water and wind can differ. Review changes over ${REVIEW_PERCENT}%.</p>
     </section>`
   document.body.append(dialog)
   const [route,landmark,review] = dialog.querySelectorAll('select')
@@ -185,7 +194,7 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
   const progress = dialog.querySelector('progress')!
   const results = dialog.querySelector('section')!
   const verdict = dialog.querySelector<HTMLElement>('.verdict')!
-  const [fps,time,counts,grid,heap,climate,ecology,terrain] = dialog.querySelectorAll('dd')
+  const [fps,time,counts,grid,heap,climate,ecology,terrain,world,light,effects,submit] = dialog.querySelectorAll('dd')
   let gridBytes = 0
   for (const layer of Object.values(engine.state.environment)) {
     if (ArrayBuffer.isView(layer)) gridBytes += layer.byteLength
@@ -228,6 +237,11 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
     climate.textContent=`${ms.integration.toFixed(2)} / ${ms.fronts.toFixed(2)} / ${ms.shade.toFixed(2)} ms`
     ecology.textContent=`${ms.drainage.toFixed(2)} / ${ms.succession.toFixed(2)} ms`
     terrain.textContent=`${update.milliseconds.toFixed(2)} ms · ${update.patches}/${update.total}`
+    const cost=pair.seek.layerMs
+    world.textContent=`${cost.terrain.toFixed(2)} / ${cost.navigation.toFixed(2)} ms`
+    light.textContent=`${cost.lighting.toFixed(2)} / ${cost.landscape.toFixed(2)} ms`
+    effects.textContent=`${cost.weather.toFixed(2)} / ${cost.fauna.toFixed(2)} / ${cost.water.toFixed(2)} ms`
+    submit.textContent=`${cost.submit.toFixed(2)} ms`
   }
   review.onchange = showPair
   let running:AbortController|undefined
@@ -246,6 +260,7 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
     const stop = running = new AbortController()
     const {signal} = stop
     const pose = nav.pose()
+    livePose=pose
     const canvas = renderer.domElement
     const routeName = route.value as Route
     const views:View[] = routeName==='views'
@@ -310,6 +325,8 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
       // The preview may have flooded a valid walking position. Restore exact
       // coordinates; navigation samples the live terrain on the next frame.
       nav.restore(pose,true)
+      livePose=undefined
+      layers=undefined
       nav.resize(innerWidth/innerHeight)
       sample = undefined
       running = undefined
