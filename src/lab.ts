@@ -7,6 +7,7 @@ import type { LiveClock } from './simulation/live'
 import { DAY, YEAR } from './simulation/models'
 import { changedPercent, compareAt, trial, type Route } from './scenarios'
 import { LayerTimings } from './layerTimings'
+import { flightPose, timings, traverses } from './benchmark'
 import './lab.css'
 
 // A rendered frame, not just a browser animation tick. Resolve before the
@@ -35,12 +36,6 @@ function frame(simulation:Simulation,signal:AbortSignal) {
 function memory(renderer:T.WebGPURenderer) {
   const browser = performance as Performance & {memory?:{usedJSHeapSize:number}}
   return {...renderer.info.memory,heapBytes:browser.memory?.usedJSHeapSize ?? null}
-}
-
-function timings(intervals:number[]) {
-  const meanMs = intervals.reduce((sum,ms)=>sum+ms,0)/intervals.length
-  const ranked = intervals.toSorted((a,b)=>a-b)
-  return {meanMs,fps:1000/meanMs,p95Ms:ranked[Math.ceil(0.95*ranked.length)-1]}
 }
 
 const REVIEW_PERCENT = 5
@@ -135,6 +130,54 @@ function watchRenderer(renderer:T.WebGPURenderer,stop:AbortController) {
   if (renderer._isDeviceLost) fail('Graphics device lost. Reload the landscape.')
 }
 
+const WARM_FRAMES=12 // let visibility buffers and render pipelines settle
+const RUN_FRAMES=90 // identical poses across GPUs, about 1.5 s at 60 Hz
+async function benchmark(simulation:Simulation,nav:Navigation,district:District,renderer:T.WebGPURenderer,
+                         signal:AbortSignal,table:HTMLElement,progress:HTMLProgressElement,status:HTMLElement) {
+  const routes=traverses(district)
+  const runs=[]
+  const landmark=nav.pose().landmark
+  const rows=document.createElement('dl')
+  rows.className='readings'
+  table.hidden=false
+  table.append(rows)
+  progress.max=routes.length
+  for (const route of routes) {
+    status.textContent=`Flying over ${route.name.toLowerCase()}…`
+    nav.restore(flightPose(route,0,district.size,landmark),true)
+    nav.resize(innerWidth,innerHeight)
+    for (let i=0;i<WARM_FRAMES;i++) await frame(simulation,signal)
+    const intervals:number[]=[]
+    let maxTriangles=0, maxDraws=0, peakHeap=memory(renderer).heapBytes
+    layers=new LayerTimings()
+    let last=performance.now()
+    for (let i=1;i<=RUN_FRAMES;i++) {
+      nav.restore(flightPose(route,i/RUN_FRAMES,district.size,landmark),true)
+      await frame(simulation,signal)
+      const now=performance.now()
+      intervals.push(now-last)
+      last=now
+      const {triangles,drawCalls}=renderer.info.render
+      maxTriangles=Math.max(maxTriangles,triangles)
+      maxDraws=Math.max(maxDraws,drawCalls)
+      if (peakHeap!==null) peakHeap=Math.max(peakHeap,memory(renderer).heapBytes ?? 0)
+    }
+    const stats=timings(intervals)
+    runs.push({route,stats,intervals,maxTriangles,maxDraws,peakHeap,memory:memory(renderer),layerMs:layers.average()})
+    const title=document.createElement('dt'), result=document.createElement('dd')
+    title.textContent=route.name
+    result.textContent=`${stats.fps.toFixed(1)} fps · p95 ${stats.p95Ms.toFixed(1)} ms · worst ${stats.worstMs.toFixed(1)} ms`
+    rows.append(title,result)
+    const count=document.createElement('dt'), heap=document.createElement('dd')
+    count.textContent=`${(maxTriangles/1e6).toFixed(2)} M triangles`
+    heap.textContent=`${maxDraws} draws · ${peakHeap===null ? 'Heap unavailable' : (peakHeap/1048576).toFixed(1)+' MiB heap'}`
+    rows.append(count,heap)
+    progress.value=runs.length
+  }
+  status.textContent=`${runs.length} routes · ${RUN_FRAMES} frames each · generation ${district.generationMs?.toFixed(0) ?? 'n/a'} ms`
+  return runs
+}
+
 function download(report:object) {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([JSON.stringify(report)],{type:'application/json'}))
@@ -157,6 +200,7 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
         <option value="years">Five years · summers &amp; winters</option>
         <option value="extremes">Weather extremes</option>
         <option value="views">Orbit, Iso &amp; Walk · all views</option>
+        <option value="benchmark">Benchmark · moving camera</option>
       </select>
       <select aria-label="Fixed viewpoint"></select>
     </div>
@@ -164,6 +208,7 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
     <div class="line"><button class="run">Run scenario</button><button class="save" hidden>Download JSON + images</button></div>
     <progress aria-label="Completed comparisons" value="0" hidden></progress>
     <p role="status"></p>
+    <div class="benchmark" hidden></div>
     <section hidden>
       <select aria-label="Review comparison"></select>
       <div class="prints">
@@ -193,6 +238,7 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
   const [description,status] = dialog.querySelectorAll('p')
   const progress = dialog.querySelector('progress')!
   const results = dialog.querySelector('section')!
+  const table = dialog.querySelector<HTMLElement>('.benchmark')!
   const verdict = dialog.querySelector<HTMLElement>('.verdict')!
   const [fps,time,counts,grid,heap,climate,ecology,terrain,world,light,effects,submit] = dialog.querySelectorAll('dd')
   let gridBytes = 0
@@ -211,7 +257,11 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
   })
   if (fixed.includes(nav.view)) landmark.value = String(nav.view)
   function describe() {
-    landmark.hidden = route.value==='views'
+    landmark.hidden = route.value==='views' || route.value==='benchmark'
+    if (route.value==='benchmark') {
+      description.textContent='Repeatable flyovers on the loaded map. Import a city survey for an urban run. The camera and clock return after measurement.'
+      return
+    }
     const history = route.value==='extremes' ? 'Blizzard, thaw, drought, rain, flood and gale on a fresh timeline.' : 'Uses a copy of your weather history from 2026.'
     description.textContent = `${history} Compare weekly playback with direct seeks. Your view and clock return after the run.`
   }
@@ -262,7 +312,9 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
     const pose = nav.pose()
     livePose=pose
     const canvas = renderer.domElement
-    const routeName = route.value as Route
+    const routeName = route.value as Route | 'benchmark'
+    table.hidden=true
+    table.replaceChildren()
     const views:View[] = routeName==='views'
       ? fixed.flatMap(index=>(Object.keys(modes) as Mode[]).map(mode=>({index,mode})))
       : [{index:Number(landmark.value),mode:'orbit'}]
@@ -280,12 +332,18 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
       style:document.querySelector<HTMLSelectElement>('#style')!.value,
       light:document.querySelector('#light [aria-pressed=true]')?.getAttribute('aria-label'),
       timeline:engine.timeline,fog:engine.fog,rewildSince:engine.state.rewildSince,
-      gridBytes,initialMemory:memory(renderer),pairs,status:'',
+      gridBytes,initialMemory:memory(renderer),pairs,status:'',generationMs:district.generationMs,
     }
     try {
       watchRenderer(renderer,stop)
       await engine.whenSettled()
       signal.throwIfAborted()
+      save.textContent=routeName==='benchmark' ? 'Download benchmark JSON' : 'Download JSON + images'
+      if (routeName==='benchmark') {
+        const runs=await benchmark(engine.fork(),nav,district,renderer,signal,table,progress,status)
+        Object.assign(report,{runs})
+        return
+      }
       const {playback,seek,stops} = trial(engine,routeName)
       report.timeline = playback.timeline
       report.fog = playback.fog

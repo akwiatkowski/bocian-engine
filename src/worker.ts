@@ -14,7 +14,10 @@ async function build(url: string, search: string) {
   const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b
   const text = gzip ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text() : new TextDecoder().decode(bytes)
   const {style} = options(new URLSearchParams(search))
-  const district = generate(JSON.parse(text),style)
+  const world = JSON.parse(text)
+  const start = performance.now()
+  const district = generate(world,style)
+  const generationMs = performance.now()-start
   const buffers = new Set<ArrayBufferLike>([district.landing.buffer, district.surface.buffer, district.ground.colors.buffer,
     district.ground.heights.buffer, district.trunks.buffer, district.zones.buffer, district.fieldIds.buffer,
     district.shore.buffer, district.level.buffer, district.lake.buffer, district.clearance.buffer])
@@ -28,5 +31,5 @@ async function build(url: string, search: string) {
     if (tile.cover) buffers.add(tile.cover.buffer)
     for (const data of Object.values(tile.sites ?? {})) buffers.add(data.buffer)
   }
-  self.postMessage(district, { transfer: [...buffers] as ArrayBuffer[] })
+  self.postMessage({...district,generationMs}, { transfer: [...buffers] as ArrayBuffer[] })
 }

@@ -190,6 +190,7 @@ export function generate(world: World, style: Style) {
     surface:land.heights, routes:land.routes, views:viewpoints(world,land) }
 }
 export interface District {
+  generationMs?: number // worker generation only; excludes fetch, decoding and first render
   provenance: Provenance
   obstacles: Obstacle[]
   horizons: Horizons
