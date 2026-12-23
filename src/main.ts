@@ -12,6 +12,7 @@ import { panorama } from './panorama'
 import { life } from './life'
 import { exploration } from './explore'
 import { wildlife } from './wildlife'
+import { smallFauna } from './smallFauna'
 import { waterMotion } from './waterMotion'
 import { journal,readJournal,writeJournal,validateJournal } from './journal'
 import { experimentPanel,experimentScene,experimentClock,restored } from './experiment'
@@ -105,6 +106,7 @@ async function show(district:District,survey:Blob) {
   nav = new Navigation(canvas,district,scene)
   const explore = exploration(nav,district)
   const animals = wildlife(scene,district)
+  const fauna = smallFauna(scene,district)
   const water = waterMotion(scene,district)
   const animate = life(scene,nav,district)
   const sound = soundscape(district,document.querySelector<HTMLButtonElement>('#sound')!,nav)
@@ -229,6 +231,7 @@ async function show(district:District,survey:Blob) {
       // Orthographic zoom changes the frustum, not its 800 m camera offset.
       const voices=animals(elapsedDraw,state,plan ? anchor : camera.position,outside,outside && nav.sprinting)
       water(state,motionSeconds,camera.position,voices)
+      fauna(state,clock.hours,motionSeconds,camera.position)
       if (!shot) {
         notes.observe(voices,state)
         sound(camera,state,night,clock.hours,voices)
