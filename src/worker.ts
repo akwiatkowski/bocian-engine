@@ -20,6 +20,8 @@ async function build(url: string, search: string) {
     district.shore.buffer, district.level.buffer, district.lake.buffer, district.clearance.buffer])
   buffers.add(district.horizons.solid.buffer)
   buffers.add(district.horizons.leafy.buffer)
+  buffers.add(district.provenance.cells.buffer)
+  buffers.add(district.provenance.trees.buffer)
   for (const route of district.routes) buffers.add(route.points.buffer)
   for (const tile of district.tiles) {
     for (const data of Object.values(tile.parts)) buffers.add(data.buffer)

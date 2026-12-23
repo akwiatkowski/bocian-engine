@@ -1,5 +1,7 @@
 import * as T from 'three/webgpu'
 import type { District } from './generate'
+import { provenanceLabel } from './provenance'
+import { drawProvenance } from './provenanceView'
 import { Zone } from './land/grid'
 import type { Navigation } from './navigation'
 import { historyView, measurement, scalarLabels } from './historyView'
@@ -10,7 +12,7 @@ import { forestStage, GRASS_COVER, siteGrowth, successionStage, treeAge } from '
 
 const layers = {
   ...scalarLabels,
-  stages:'Growth stages', crops:'Crops', trees:'Tree species',
+  stages:'Growth stages', crops:'Crops', trees:'Tree species', provenance:'Data sources',
 }
 type Layer = keyof typeof layers
 const scales:Record<Scalar,string[]> = {
@@ -257,6 +259,11 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement,eng
     let gradient:Uint8ClampedArray | undefined
     let min = Infinity, max = -Infinity
     legend.replaceChildren()
+    if (key==='provenance') {
+      image ??= context.createImageData(width,width)
+      drawProvenance(context,image,legend,district,west,north,span)
+      return
+    }
     if (key==='crops' || key==='stages') {
       for (const field of fields) {
         const label = key==='crops' ? field.crop : state.plants.growth(field.crop,state,field.offsetDays).stage
@@ -374,7 +381,11 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement,eng
       detail.textContent = `${age}${height} · cover ${percent(growth.density)} · bloom ${percent(growth.bloom)} · fruit ${percent(growth.fruit)} · timing ${specimen.offsetDays>0?'+':''}${specimen.offsetDays} d`
       plant.append(title,detail)
     }
-    if (key==='trees' || key==='crops' || key==='stages') {
+    if (key==='provenance') {
+      const reading=document.createElement('strong')
+      reading.textContent=provenanceLabel(district.provenance,i,tree)
+      site.append(reading)
+    } else if (key==='trees' || key==='crops' || key==='stages') {
       if (!specimen) title.textContent = 'Select a colored field or tree'
       site.append(title)
     } else {
@@ -416,7 +427,7 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement,eng
     if (!changed && !moved && revision===state.revision && minute===lastMinute) return
     if (changed || now-lastDraw>=250) {
       if (changed || layer.value==='rain' || layer.value==='wind' ||
-        (revision!==state.revision && layer.value!=='trees')) draw(state)
+        (revision!==state.revision && layer.value!=='trees' && layer.value!=='provenance')) draw(state)
       lastMinute=minute
       changed = false
       lastDraw = now

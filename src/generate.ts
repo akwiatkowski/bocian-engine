@@ -12,6 +12,7 @@ import { buildDiscoveries } from './discoveries'
 import type { Entrance } from './entrance'
 import { buildNature } from './nature'
 import { buildSurvey } from './survey'
+import { buildProvenance, type Provenance } from './provenance'
 import { buildSettlement, center, nearestRoad } from './settlement'
 import { buildTerrain, type Deck, type Land, Zone } from './terrain'
 import { buildBanks } from './banks'
@@ -176,6 +177,7 @@ export function generate(world: World, style: Style) {
   const shade=horizons(survey,environmentSize(survey),obstacles,b.trees)
   return { ...b.finish(), walls, entrances, sites, landing, decks:[...land.decks,...land.bridges], backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
     obstacles,horizons:shade,
+    provenance:buildProvenance(world,zones,b.trees,sites),
     fields, fieldIds, zones, trees:b.trees, shore:land.shore, level:land.level, lake:land.lake, clearance:new Float32Array(landing.length),
     lights:b.derelict ? [] : lights, chimneys:b.derelict ? [] : b.chimneys,
     soundSites:b.soundSites, climate:world.climate, barriers:world.barriers,
@@ -183,6 +185,7 @@ export function generate(world: World, style: Style) {
     surface:land.heights, routes:land.routes, views:viewpoints(world,land) }
 }
 export interface District {
+  provenance: Provenance
   obstacles: Obstacle[]
   horizons: Horizons
   barriers: World['barriers']
