@@ -346,11 +346,27 @@ export function vegetation(scene:T.Scene, stands:Stand[], district:District) {
   }
 }
 
+// A hidden batch (including winter leaf tint) can miss multiple draws. Merge
+// its pending changes into one upload until Three consumes the range.
+function changed(buffer:T.BufferAttribute|T.InterleavedBuffer,first:number,last:number) {
+  const stride='stride' in buffer ? buffer.stride : buffer.itemSize
+  const start=first*stride, end=(last+1)*stride
+  const pending=buffer.updateRanges[0]
+  if (pending) {
+    const stop=Math.max(end,pending.start+pending.count)
+    pending.start=Math.min(start,pending.start)
+    pending.count=stop-pending.start
+  } else buffer.addUpdateRange(start,end-start)
+  buffer.needsUpdate=true
+}
+
 function crownDetail(scene:T.Scene|T.Group,crowns:CrownTile[],material:(layer:Layer)=>T.Material,forest?:Forest) {
   const matrix=new T.Matrix4(), scale=new T.Vector3()
   const frustum=new T.Frustum(), bounds=new T.Sphere()
   const layers = (['leaves','needles','spruce'] as const).map(shape=>{
-    const tiles=crowns.filter(s=>s.shape===shape)
+    const tiles=crowns.filter(s=>s.shape===shape).map(tile=>({
+      ...tile,active:new Uint8Array(tile.mesh.count),first:tile.mesh.count,last:-1,
+    }))
     const geo=branchGeometry(shape)
     const limit=capacity(tiles)
     const leaves=new T.InstancedMesh(geo.leaves,material(shape==='leaves' ? 'broadleaf' : 'evergreen'),limit)
@@ -360,22 +376,21 @@ function crownDetail(scene:T.Scene|T.Group,crowns:CrownTile[],material:(layer:La
     geo.branches.setAttribute('fork',attrs.fork)
     geo.branches.setAttribute('maturity',attrs.maturity)
     geo.branches.setAttribute('cycle',attrs.cycle)
-    leaves.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    // DynamicDrawUsage forces uploads even when the version is unchanged in r180.
     wood.instanceMatrix=leaves.instanceMatrix
-    const axes=bindAxes(leaves).setUsage(T.DynamicDrawUsage)
+    const axes=bindAxes(leaves)
     for (const name of ['axisX','axisY','axisZ']) geo.branches.setAttribute(name,geo.leaves.getAttribute(name))
     leaves.count=wood.count=0
     leaves.frustumCulled=wood.frustumCulled=false
     leaves.receiveShadow=wood.receiveShadow=true
     scene.add(leaves,wood)
-    const sources:T.InstancedMesh[]=[]
-    const indices=new Uint32Array(limit)
-    return {shape,leaves,wood,attrs,axes,sources,indices,tiles}
+    const sources:typeof tiles=[]
+    const indices=new Uint32Array(limit), inner=new Float64Array(limit)
+    return {shape,leaves,wood,attrs,axes,sources,indices,inner,tiles}
   })
-  const previous=new T.Vector3(Infinity,0,Infinity), rotation=new T.Quaternion()
-  let lastRadius=-1, lastZoom=0, lastDamage=0, lastMonth=-1
+  const previous=new T.Vector3(Infinity,0,Infinity), rotation=new T.Quaternion(), projection=new T.Matrix4()
+  let lastRadius=-1, lastDamage=0, lastMonth=-1, lastSystem:T.Camera['coordinateSystem']
   return (camera:T.Camera, eye:T.Vector3, radius:number, state:WorldState,bare:boolean)=>{
-    const zoom=camera.projectionMatrix.elements[0]
     const broadleaf=layers[0].leaves
     broadleaf.visible=!bare && broadleaf.count>0
     const damage=state.memory.damage
@@ -383,85 +398,127 @@ function crownDetail(scene:T.Scene|T.Group,crowns:CrownTile[],material:(layer:La
     const abandoned=Math.max(0,(state.hours-(state.rewildSince ?? state.hours))/YEAR)
     const month=Math.floor((scene instanceof T.Scene ? years : abandoned)*12)
     if (lastRadius===radius && (!radius || (damage===lastDamage && month===lastMonth && previous.distanceToSquared(eye)<0.25 &&
-      rotation.angleTo(camera.quaternion)<TURN && lastZoom===zoom))) return
+      rotation.angleTo(camera.quaternion)<TURN && lastSystem===camera.coordinateSystem && projection.equals(camera.projectionMatrix)))) return
     lastMonth=month
     lastDamage=damage
     previous.copy(eye)
     rotation.copy(camera.quaternion)
-    lastZoom=zoom
+    projection.copy(camera.projectionMatrix)
+    lastSystem=camera.coordinateSystem
     lastRadius=radius
     camera.updateMatrixWorld()
     frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),camera.coordinateSystem)
-    for (const {shape,leaves,wood,attrs,axes,sources,indices,tiles} of layers) {
-      for (let i=0;i<wood.count;i++) {
-        leaves.getMatrixAt(i,matrix)
-        sources[i].setMatrixAt(indices[i],matrix)
-        sources[i].instanceMatrix.needsUpdate=true
-        sources[i].geometry.getAttribute('axisX').needsUpdate=true
+    for (const {shape,leaves,wood,attrs,axes,sources,indices,inner,tiles} of layers) {
+      let count=wood.count, free=count, first=count, last=-1
+      // Detail slots keep the full-size pose. Never cull or rescale a crown
+      // from its already shrunken coarse matrix.
+      for (let slot=0;slot<count;slot++) {
+        const tile=sources[slot], i=indices[slot]
+        const size=inRange(tile) ? crownSize(tile,i,leaves,slot) : 0
+        if (inner[slot]===size) continue
+        setCoarse(slot,size)
+        if (!size) {
+          tile.active[i]=0
+          free=Math.min(free,slot)
+        }
       }
-      let count=0
-      if (radius) for (const {x,z,mesh,attrs:source,reach} of tiles) {
-        if ((x-eye.x)**2+(z-eye.z)**2>(radius+MARGIN+(damage ? reach : 0))**2) continue
-        const data=mesh.instanceMatrix.array
-        for (let i=0; i<mesh.count; i++) {
-          const p=i*16+12
-          bounds.center.fromArray(data,p)
-          const {fork,maturity,cycle}=source
-          const start=maturity.getY(i), death=cycle.getY(i)
-          let expansion=1
-          if (forest && death) {
-            const root=maturity.getX(i)-1
-            if ((cycle.getX(i)+years)%(death+DEADWOOD)>=death+SNAG) continue
-            expansion=T.MathUtils.lerp(forest.scale[root],forest.next[root],years%1)
-          } else if (start>0) {
-            const k=cell(state.environment,fork.getX(i),fork.getZ(i))
-            const light=0.5+0.5*cycle.getZ(i)
-            expansion=T.MathUtils.smoothstep(state.environment.succession[k],start,maturity.getZ(i))*light
-            if (death) {
-              const total=Math.max(0,abandoned-start*CLOSURE), period=death+DEADWOOD, year=total%period
-              if (total>=period) expansion*=T.MathUtils.smoothstep(year*light,0,REPLACEMENT)
-              expansion*=1-T.MathUtils.smoothstep(year,death+SNAG,period)
-            }
-          }
-          if (expansion<0.08) continue
-          bounds.center.lerp(scale.fromBufferAttribute(fork,i),1-expansion)
-          if (damage) bendCentre(bounds.center,fork,i,state)
-          const distance=bounds.center.distanceToSquared(eye)
-          if (distance>radius*radius) continue
-          mesh.getMatrixAt(i,matrix)
-          bounds.radius=matrix.getMaxScaleOnAxis()*1.5*expansion+0.5+Math.sqrt(distance)*TURN
-          if (!frustum.intersectsSphere(bounds)) continue
-          sources[count]=mesh
-          indices[count]=i
-          attrs.plant.copyAt(count,source.plant,i)
-          attrs.fork.setXYZW(count,fork.getX(i),fork.getY(i),fork.getZ(i),fork.getW(i))
-          attrs.maturity.setXYZ(count,maturity.getX(i),maturity.getY(i),maturity.getZ(i))
-          attrs.cycle.setXYZW(count,cycle.getX(i),death,cycle.getZ(i),cycle.getW(i))
-          attrs.tint.copyAt(count,source.tint,i)
-          leaves.setMatrixAt(count++,matrix)
-          const blend=T.MathUtils.smoothstep(Math.sqrt(distance)/radius,0.65,1)
-          const inner=T.MathUtils.lerp(shape==='spruce' ? 0.26 : 0.52,0.95,blend)
-          scale.set(inner,shape==='spruce' ? 0.94 : inner,inner)
-          mesh.setMatrixAt(i,matrix.scale(scale))
-          mesh.instanceMatrix.needsUpdate=true
-          mesh.geometry.getAttribute('axisX').needsUpdate=true
+      for (const tile of tiles) {
+        const {mesh,active}=tile
+        if (inRange(tile)) for (let i=0;i<mesh.count;i++) {
+          if (active[i]) continue
+          const size=crownSize(tile,i,mesh,i)
+          if (!size) continue
+          while (free<count && inner[free]) free++
+          if (free===count) count++
+          setDetail(free,tile,i,mesh,i)
+          setCoarse(free,size)
+          active[i]=1
+          free++
+        }
+        if (tile.last<0) continue
+        changed(mesh.instanceMatrix,tile.first,tile.last)
+        changed((mesh.geometry.getAttribute('axisX') as T.InterleavedBufferAttribute).data,tile.first,tile.last)
+        tile.first=mesh.count
+        tile.last=-1
+      }
+      // Entrants reuse holes first. Fill any remaining gaps from the live tail.
+      for (;free<count;free++) {
+        if (inner[free]) continue
+        do count--; while (count>free && !inner[count])
+        if (count>free) {
+          setDetail(free,sources[count],indices[count],leaves,count)
+          inner[free]=inner[count]
         }
       }
       leaves.count=wood.count=count
       wood.visible=count>0
       leaves.visible=count>0 && (shape!=='leaves' || !bare)
-      if (!count) continue
-      axes.clearUpdateRanges()
-      axes.addUpdateRange(0,count*axes.stride)
-      axes.needsUpdate=true
-      attrs.stems.clearUpdateRanges()
-      attrs.stems.addUpdateRange(0,count*attrs.stems.stride)
-      attrs.stems.needsUpdate=true
-      for (const attr of [leaves.instanceMatrix,attrs.plant,attrs.tint]) {
-        attr.clearUpdateRanges()
-        attr.addUpdateRange(0,count*attr.itemSize)
-        attr.needsUpdate=true
+      if (last>=0) {
+        changed(leaves.instanceMatrix,first,last)
+        changed(axes,first,last)
+        changed(attrs.stems,first,last)
+        changed(attrs.plant,first,last)
+        changed(attrs.tint,first,last)
       }
+
+      function setDetail(slot:number,tile:typeof tiles[number],i:number,poses:T.InstancedMesh,from:number) {
+        sources[slot]=tile
+        indices[slot]=i
+        leaves.instanceMatrix.copyAt(slot,poses.instanceMatrix,from)
+        const {plant,fork,maturity,cycle,tint}=tile.attrs
+        attrs.plant.copyAt(slot,plant,i)
+        attrs.fork.setXYZW(slot,fork.getX(i),fork.getY(i),fork.getZ(i),fork.getW(i))
+        attrs.maturity.setXYZ(slot,maturity.getX(i),maturity.getY(i),maturity.getZ(i))
+        attrs.cycle.setXYZW(slot,cycle.getX(i),cycle.getY(i),cycle.getZ(i),cycle.getW(i))
+        attrs.tint.copyAt(slot,tint,i)
+        first=Math.min(first,slot)
+        last=Math.max(last,slot)
+      }
+
+      function setCoarse(slot:number,size:number) {
+        const tile=sources[slot], i=indices[slot]
+        inner[slot]=size
+        leaves.getMatrixAt(slot,matrix)
+        if (size) matrix.scale(scale.set(size,shape==='spruce' ? 0.94 : size,size))
+        tile.mesh.setMatrixAt(i,matrix)
+        tile.first=Math.min(tile.first,i)
+        tile.last=Math.max(tile.last,i)
+      }
+    }
+
+    function inRange({x,z,reach}:CrownTile) {
+      return radius>0 && (x-eye.x)**2+(z-eye.z)**2<=(radius+MARGIN+(damage ? reach : 0))**2
+    }
+
+    function crownSize(tile:CrownTile,i:number,poses:T.InstancedMesh,slot:number) {
+      const {fork,maturity,cycle,plant}=tile.attrs
+      const start=maturity.getY(i), death=cycle.getY(i)
+      let expansion=1
+      if (forest && death) {
+        const root=maturity.getX(i)-1
+        if ((cycle.getX(i)+years)%(death+DEADWOOD)>=death+SNAG) return 0
+        expansion=T.MathUtils.lerp(forest.scale[root],forest.next[root],years%1)
+      } else if (start>0) {
+        const k=cell(state.environment,fork.getX(i),fork.getZ(i))
+        const light=0.5+0.5*cycle.getZ(i)
+        expansion=T.MathUtils.smoothstep(state.environment.succession[k],start,maturity.getZ(i))*light
+        if (death) {
+          const total=Math.max(0,abandoned-start*CLOSURE), period=death+DEADWOOD, year=total%period
+          if (total>=period) expansion*=T.MathUtils.smoothstep(year*light,0,REPLACEMENT)
+          expansion*=1-T.MathUtils.smoothstep(year,death+SNAG,period)
+        }
+      }
+      if (expansion<0.08) return 0
+      bounds.center.fromBufferAttribute(plant,i).lerp(scale.fromBufferAttribute(fork,i),1-expansion)
+      if (damage) bendCentre(bounds.center,fork,i,state)
+      const distance=bounds.center.distanceToSquared(eye)
+      if (distance>radius*radius) return 0
+      poses.getMatrixAt(slot,matrix)
+      const metres=Math.sqrt(distance)
+      bounds.radius=matrix.getMaxScaleOnAxis()*1.5*expansion+0.5+metres*TURN
+      if (!frustum.intersectsSphere(bounds)) return 0
+      const blend=T.MathUtils.smoothstep(metres/radius,0.65,1)
+      return T.MathUtils.lerp(tile.shape==='spruce' ? 0.26 : 0.52,0.95,blend)
     }
   }
 }
