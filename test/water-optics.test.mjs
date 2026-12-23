@@ -9,6 +9,7 @@ const {generate}=await vite.ssrLoadModule('/src/generate.ts')
 const {surfaces}=await vite.ssrLoadModule('/src/surfaces.ts')
 const {reflection}=await vite.ssrLoadModule('/src/reflection.ts')
 const {waterMotion}=await vite.ssrLoadModule('/src/waterMotion.ts')
+const {motionTime}=await vite.ssrLoadModule('/src/motionTime.ts')
 const {Simulation}=await vite.ssrLoadModule('/src/simulation/engine.ts')
 const eye=new Vector3(0,5,0)
 
@@ -31,6 +32,7 @@ function crossing(direction=1) {
   apply(state)
   const draw=waterMotion(scene,district)
   function render(seconds,mirror=true) {
+    motionTime(scene).value=seconds
     reflect(eye,mirror,state)
     draw(state,seconds,eye,[])
   }

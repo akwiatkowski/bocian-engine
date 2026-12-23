@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
-import { attribute, positionGeometry, time, vec3 } from 'three/tsl'
+import { attribute, positionGeometry, vec3 } from 'three/tsl'
+import { motionTime } from './motionTime'
 import type { District } from './generate'
 import { Grid, clamp } from './land/grid'
 import { cell, type Crop, type FieldSite, type Growth, type WorldState } from './simulation/contracts'
@@ -105,7 +106,7 @@ export function agriculture(scene:T.Scene,district:District) {
   const rows=fields.map(f=>rowsFor(f.ring))
   const material=new T.MeshLambertNodeMaterial({side:T.DoubleSide})
   const reach=attribute('reach','vec3')
-  const phase=reach.z.sub(time.mul(1.6))
+  const phase=reach.z.sub(motionTime(scene).mul(1.6))
   const sway=phase.sin().mul(0.005).add(0.009).mul(attribute('flex','float'))
   material.positionNode=positionGeometry.add(vec3(reach.x,0,reach.y).mul(sway))
   const leaves=layer(scene,material,stalks(),false)

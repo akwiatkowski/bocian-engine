@@ -1,7 +1,6 @@
 import * as T from 'three/webgpu'
 import type { District } from './generate'
 import { clamp, Grid, GridTriangle } from './land/grid'
-import { setWaterTime } from './reflection'
 import { cell, type WorldState } from './simulation/contracts'
 import type { Voice } from './wildlife'
 import { random } from './world'
@@ -219,7 +218,6 @@ export function waterMotion(scene:T.Scene,district:District) {
   }
 
   return (state:WorldState,seconds:number,eye:T.Vector3,voices:readonly Voice[])=>{
-    setWaterTime(scene,seconds)
     for (const mesh of pools) mesh.count=0
     if (seconds<previous || (state.hours!==hours && state.hours!==hours+1)) ducks.clear()
     impacts(state,seconds,eye)

@@ -69,7 +69,7 @@ function walkingRoute(nav:Navigation,district:District) {
       nav.walkForward(length)
       if (Math.hypot(nav.target.x-start.x,nav.target.z-start.z)<length-0.01) continue
       nav.restore(pose,true)
-      return {name:'Walk',start:pose,length}
+      return {name:'Walk',start:pose,length,seconds:length/2.2}
     }
   }
 }
@@ -109,7 +109,8 @@ export function* benchmarkRoutes(nav:Navigation,district:District,frames:number)
     yield {route,step}
   }
   const walk=walkingRoute(nav,district)
-  if (walk) yield {route:walk,step:()=>{nav.walkForward(walk.length/frames); return 0}}
+  // Advance plant wind and foot pressure by the same amount at either sample rate.
+  if (walk) yield {route:walk,step:(i:number)=>{nav.walkForward(walk.length/frames); return walk.seconds*i/frames}}
   const train=district.views.findIndex(view=>view.moving)
   if (train!==-1) {
     nav.mode='orbit'

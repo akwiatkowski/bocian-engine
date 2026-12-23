@@ -6,6 +6,7 @@ import type { Frame } from './frame'
 import type { District } from './generate'
 import type { LayerTimings } from './layerTimings'
 import { life } from './life'
+import { motionTime } from './motionTime'
 import { lighting, type Sunlight } from './light'
 import { Navigation } from './navigation'
 import { nightVision } from './night'
@@ -22,6 +23,7 @@ import { wildlife } from './wildlife'
 // publication must precede navigation: a seek can melt the ice under the walker.
 export function landscape(canvas:HTMLCanvasElement,district:District,initial:WorldState,quality:Quality) {
   const scene=new T.Scene()
+  const animation=motionTime(scene)
   const {environment,detail,illumination,refresh}=scenery(scene,district,initial)
   const costs=environment(initial)
   let displayed=initial
@@ -75,6 +77,7 @@ export function landscape(canvas:HTMLCanvasElement,district:District,initial:Wor
 
   function updateSurface(frame:Frame,camera:T.Camera,mode:number,layers?:LayerTimings) {
     const {hours,seconds,preview,animationStep}=frame
+    animation.value=seconds
     const anchor=nav.target
     storm(displayed,hours,seconds,camera.position,anchor,sky.night,preview)
     animate(seconds,sky.night,displayed)

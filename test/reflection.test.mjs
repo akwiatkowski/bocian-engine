@@ -5,7 +5,8 @@ import * as T from 'three/webgpu'
 
 const vite = await createServer({server:{middlewareMode:true,hmr:false,watch:null}})
 after(()=>vite.close())
-const {reflection,setWaterTime} = await vite.ssrLoadModule('/src/reflection.ts')
+const {reflection} = await vite.ssrLoadModule('/src/reflection.ts')
+const {motionTime} = await vite.ssrLoadModule('/src/motionTime.ts')
 const {Simulation} = await vite.ssrLoadModule('/src/simulation/engine.ts')
 
 // One 8 m pond in a 64 m patch. Record the actual nested render requested by
@@ -39,7 +40,7 @@ function pond() {
     render:(_,view)=>passes.push({width:target.width,height:target.height,eye:view.position.clone(),target}),
   }
   function draw(seconds,view=camera) {
-    setWaterTime(scene,seconds)
+    motionTime(scene).value=seconds
     scene.updateMatrixWorld()
     view.updateMatrixWorld()
     frame.frameId++

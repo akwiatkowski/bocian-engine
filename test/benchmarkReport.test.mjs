@@ -93,7 +93,9 @@ test('the same flight, collision walk, moving cab and real gallery repeat after 
         nav.update(0,true)
         const start=nav.target.clone()
         for (let i=1;i<=10;i++) {
-          drive(step(i))
+          const seconds=step(i)
+          if (route.name==='Walk') assert.ok(Math.abs(seconds-i*0.15)<1e-8)
+          drive(seconds)
           nav.update(0,true)
           positions.push(nav.target.toArray())
           if (route.name==='Train follow') {

@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
-import { attribute, dot, float, max, mix, normalLocal, positionGeometry, smoothstep, step, texture, time, uniform, varying, vec2, vec3 } from 'three/tsl'
+import { attribute, dot, float, max, mix, normalLocal, positionGeometry, smoothstep, step, texture, uniform, varying, vec2, vec3 } from 'three/tsl'
+import { motionTime } from './motionTime'
 import { Cover, TILE, type TreePart } from './batch'
 import { branchGeometry } from './branches'
 import { axisX, axisY, axisZ, bindAxes, localShift } from './instanceSpace'
@@ -244,7 +245,7 @@ function plantMaterials(scene:T.Scene,forest:Forest) {
     const drop=offset.y.mul(COS-1).sub(along.mul(SIN))
     const movement=offset.mul(expansion.sub(1)).add(vec3(shift.x,drop,shift.y).mul(broken).mul(expansion))
     const pose=cover ? vec3(0,lift,0) : movement
-    const wave=dot(world.xz,wind).mul(0.45).sub(time.mul(1.6))
+    const wave=dot(world.xz,wind).mul(0.45).sub(motionTime(scene).mul(1.6))
     const gust=wave.sin().mul(0.52).add(wave.mul(4.7).sin().mul(0.14)).add(0.84)
     const sway=wind.mul(gust).mul(flex).mul(cover ? 1 : expansion)
     mat.positionNode=scaled.add(localShift(flex===0 ? pose : pose.add(vec3(sway.x,0,sway.y))))

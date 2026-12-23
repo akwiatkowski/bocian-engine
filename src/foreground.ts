@@ -4,6 +4,7 @@ import { clamp, Grid, Zone } from './land/grid'
 import type { Quality } from './quality'
 import { cell, type Growth, type TreeSite, type WorldState } from './simulation/contracts'
 import { random } from './world'
+import { grassWind } from './grassWind'
 
 const STEP=0.4, RADIUS=14, SIDE=2*RADIUS+1 // jittered sites, at most 5.6 m from the walker
 const BLOCKED=Zone.Road|Zone.Building|Zone.Rail|Zone.Water|Zone.Farm
@@ -62,16 +63,13 @@ export function foreground(scene:T.Scene,district:District) {
   const stones=layer('Pebbles',new T.IcosahedronGeometry())
   const layers=[bladesLayer,flowers,leaves,needles,twigs,moss,stones]
   const grass=bladesLayer.mesh
-  grass.instanceMatrix.setUsage(T.DynamicDrawUsage)
+  const breeze=grassWind(scene,grass,SIDE,STEP)
+  const {pressure}=breeze
   const matrix=new T.Matrix4(), scale=new T.Vector3()
   const sites:Site[]=[]
   const rand=random(45673)
   const patterns=Array.from({length:1024},()=>({x:rand()-0.5,z:rand()-0.5,yaw:rand()*TAU,
     size:0.68+rand()*0.64,rank:rand(),kind:rand(),shade:rand()}))
-  // Reuse pressure slots as the window rolls. A blade keeps its own recovery
-  // time even when nearby sites are removed by snow or a season change.
-  const pressure=new Float32Array(SIDE*SIDE), slots=new Uint16Array(SIDE*SIDE)
-  const lengths=new Float32Array(SIDE*SIDE)
   let east=Infinity,south=Infinity,revision=-1,radius=0,last=0
   let growth:Growth,flower:Growth,litter:number
 
@@ -85,10 +83,6 @@ export function foreground(scene:T.Scene,district:District) {
       instances[index].index=index
       mesh.instanceMatrix.copyAt(index,mesh.instanceMatrix,last)
       mesh.instanceColor!.copyAt(index,mesh.instanceColor!,last)
-      if (mesh===grass) {
-        slots[index]=slots[last]
-        lengths[index]=lengths[last]
-      }
     }
     site.index=-1
   }
@@ -119,7 +113,7 @@ export function foreground(scene:T.Scene,district:District) {
         site.layer=undefined
         site.fade=0
         site.slot=slot(i,j,SIDE) // Pressure must keep its address across LOD changes.
-        if (incoming) pressure[site.slot]=0
+        if (incoming) pressure.forget(site.slot)
         sample(site,i,j)
       }
       if (!site.layer) continue
@@ -138,11 +132,10 @@ export function foreground(scene:T.Scene,district:District) {
         site.index=mesh.count++
         instances[site.index]=site
         mesh.setColorAt(site.index,site.tint)
-        if (mesh===grass) slots[site.index]=site.slot
       }
-      if (mesh===grass) lengths[site.index]=height
       mesh.setMatrixAt(site.index,fade===1 ? site.matrix : matrix.copy(site.matrix).scale(scale.setScalar(fade)))
     }
+    if (grass.count) breeze.axes.needsUpdate=true
     for (const {mesh} of layers) {
       mesh.visible=mesh.count>0
       if (!mesh.visible) continue
@@ -220,27 +213,24 @@ export function foreground(scene:T.Scene,district:District) {
     if (!group.visible) { east=Infinity; return }
     const {x,z}=camera.position
     const i=Math.round(x/STEP),j=Math.round(z/STEP),range=quality.foliage<24 ? 9 : RADIUS
-    if (Math.abs(east-i)>radius || Math.abs(south-j)>radius || seconds<last) pressure.fill(0)
+    if (Math.abs(east-i)>radius || Math.abs(south-j)>radius || seconds<last) pressure.clear()
     if (east!==i || south!==j || revision!==state.revision || radius!==range) {
       scatter(state,i,j,range)
       east=i; south=j; revision=state.revision; radius=range
     }
-    const recovery=Math.exp(-Math.max(0,seconds-last)*2.8)
     last=seconds
-    const env=state.environment,k=cell(env,x,z)
-    const wind=quality.wind ? 0.52/Math.max(11,Math.hypot(env.windX[k],env.windZ[k])) : 0
-    const m=grass.instanceMatrix.array
-    for (let n=0;n<grass.count;n++) {
-      const base=n*16,px=m[base+12],pz=m[base+14]
-      const dx=px-x,dz=pz-z,slot=slots[n]
-      const bend=pressure[slot]=Math.max(pressure[slot]*recovery,1-(dx*dx+dz*dz)/0.55**2)
-      const gust=wind && wind*(0.68+0.32*Math.sin(px*1.7+pz*0.9-seconds*3))*(1-bend)
-      const length=lengths[n]
-      m[base+4]=length*(gust*env.windX[k]+bend*m[base])
-      m[base+5]=length*(1-bend*0.83)
-      m[base+6]=length*(gust*env.windZ[k]+bend*m[base+2])
+    if (!grass.count) return
+    // Up to two cells per side: the contact radius plus half-cell jitter at
+    // both the walker and the root. No need to scan the entire disc.
+    const side=2*range+1
+    for (let v=j-2;v<=j+2;v++) for (let u=i-2;u<=i+2;u++) {
+      const site=sites[slot(u,v,side)]
+      if (site.index>=0 && site.layer===bladesLayer) {
+        pressure.press(site.slot,site.x*STEP-x,site.z*STEP-z,seconds)
+      }
     }
-    if (grass.count) grass.instanceMatrix.needsUpdate=true
+    const env=state.environment,k=cell(env,x,z)
+    breeze.update(env.windX[k],env.windZ[k],quality.wind)
   }
 }
 

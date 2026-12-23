@@ -5,13 +5,7 @@ import { resources } from './resources'
 import { clamp, Grid } from './land/grid'
 import { cell, type WorldState } from './simulation/contracts'
 
-// The mirror is selected only when the camera or landscape changes. Waves
-// still advance every draw, on the same postcard clock as wakes and foam.
-const clocks = new WeakMap<T.Scene,{value:number}>()
-export function setWaterTime(scene:T.Scene,seconds:number) {
-  const clock = clocks.get(scene)
-  if (clock) clock.value = seconds
-}
+import { motionTime } from './motionTime'
 
 const FULL = 0.4, SMALL = 0.28 // fractions of drawing-buffer width and height
 const LEVEL_TOLERANCE = 0.65 // metres between coplanar reaches
@@ -95,9 +89,8 @@ export function reflection(scene: T.Scene, water: T.Mesh[], moonlight=new T.Vect
   mirror.target.rotation.x = -Math.PI/2
   scene.add(mirror.target)
   const direction = uniform(new T.Vector2()), strength = uniform(0)
-  const time = uniform(0)
+  const time = motionTime(scene)
   const invalidate = viewSettings && adaptiveMirror(mirror,time,moonlight,viewSettings)
-  clocks.set(scene,time)
   const depth = attribute('waterDepth','float').max(0)
   const across = vec2(direction.y.negate(),direction.x)
   const along = positionWorld.xz.dot(direction)

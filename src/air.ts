@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
-import { float, mix, mrt, output, pass, normalView, positionGeometry, time as elapsed, uniform, vec2, vec3, uv } from 'three/tsl'
+import { float, mix, mrt, output, pass, normalView, positionGeometry, uniform, vec2, vec3, uv } from 'three/tsl'
+import { motionTime } from './motionTime'
 import { bindAxes, localShift } from './instanceSpace'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js'
@@ -108,7 +109,7 @@ export function atmosphere(scene: T.Scene, district: District) {
   scene.add(shafts,mist)
   const wind = uniform(new T.Vector2())
   const axes = bindAxes(mist)
-  const gust = positionGeometry.x.mul(0.35).sub(elapsed.mul(0.62)).sin()
+  const gust = positionGeometry.x.mul(0.35).sub(motionTime(scene).mul(0.62)).sin()
   mist.material.positionNode = positionGeometry.add(localShift(vec3(wind.x,0,wind.y).mul(gust)))
   const woods: T.Vector3[] = []
   const rng = random(3743)
