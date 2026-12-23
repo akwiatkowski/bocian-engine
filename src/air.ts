@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { float, mix, mrt, output, pass, transformedNormalView, vec2, vec3, uv } from 'three/tsl'
+import { float, mix, mrt, output, pass, normalView, vec2, vec3, uv } from 'three/tsl'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import type { District } from './generate'
@@ -11,7 +11,7 @@ import { random } from './world'
 export function lens(renderer: T.WebGPURenderer, scene: T.Scene, camera: T.Camera) {
   const image = pass(scene,camera)
   const color = image.getTextureNode('output')
-  image.setMRT(mrt({output, normal:transformedNormalView}))
+  image.setMRT(mrt({output, normal:normalView}))
   const shade = ao(image.getTextureNode('depth'),image.getTextureNode('normal'),camera)
   shade.resolutionScale = 0.5
   shade.radius.value = 1.1 // m: contact from eaves, walls and tree bases, not whole blocks

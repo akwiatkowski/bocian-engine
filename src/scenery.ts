@@ -82,7 +82,7 @@ export function scenery(scene: T.Scene, district: District) {
   const primitives = { box, window:box, lamp:box, pool, blob:new T.IcosahedronGeometry(), cone:new T.ConeGeometry(1,1,6).toNonIndexed() }
   primitives.cone.computeVertexNormals()
   const lamp = new T.MeshLambertMaterial({emissive:0xffae51,emissiveIntensity:0})
-  const pane = new T.MeshLambertNodeMaterial()
+  const pane = new T.MeshStandardNodeMaterial({roughness:0.38})
   const twilight = uniform(0)
   // Stagger the windows over a minute. Only the occupied subset is emissive;
   // switching takes a fraction of a second and never affects street lamps.

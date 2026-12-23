@@ -13,7 +13,7 @@ export function reflection(scene: T.Scene, water: T.Mesh[]) {
   const view = cameraPosition.sub(positionWorld).normalize()
   // Schlick's Fresnel approximation, amplified at grazing angles for stylised water.
   const weight = float(1).sub(view.y.abs()).pow(5).mul(0.53).add(0.23)
-  const reflected = new T.MeshPhongNodeMaterial({side:T.DoubleSide, vertexColors:true, color:0xb8cbd2, specular:0x90adbb, shininess:65})
+  const reflected = new T.MeshStandardNodeMaterial({side:T.DoubleSide, vertexColors:true, color:0xb8cbd2, roughness:0.23})
   reflected.emissiveNode = mirror.rgb.mul(weight)
   const reaches = water.map(mesh => {
     mesh.geometry.computeBoundingSphere()

@@ -327,7 +327,7 @@ function spreadingCrown(b: Batch, top: Vec, species: Species, crown: number, rad
   b.level = 0
   if (!bare) {
     b.blob(x, y + crown * 0.55, z, radius * 0.81, crown * depth, radius * 0.68, sun, yaw)
-    if (b.season === 'winter') b.blob(x, y + crown * 0.69, z, radius * 0.79, crown * 0.15, SNOW, yaw)
+    if (b.season === 'winter') b.blob(x, y + crown * 0.69, z, radius * 0.79, crown * 0.15, radius * 0.66, SNOW, yaw)
   }
   for (let i = 0; i < 3; i++) {
     const angle = yaw + i * 2.13 + rand() * 0.43
