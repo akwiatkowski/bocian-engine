@@ -5,7 +5,14 @@ place you can walk through and watch change. Seasons turn, weather leaves its
 mark, plants grow and buildings age. Most OSM 3D viewers show a frozen city
 from above. Bocian shows rural Poland from the ground, as it changes over time.
 
-<!-- Screenshot goes here: ![Miały in autumn](docs/screenshot.png) -->
+**The same crossroads in Miały through one year:**
+
+<p>
+  <img src="docs/screenshots/01-winter-village.webp" width="49%" alt="Winter: snow on every roof around the red-brick church, bare trees">
+  <img src="docs/screenshots/17-spring-village.webp" width="49%" alt="Spring: blossoming trees by the church, green grass">
+  <img src="docs/screenshots/19-summer-village.webp" width="49%" alt="Summer: full green crowns and a rain shower">
+  <img src="docs/screenshots/24-autumn-village-dusk.webp" width="49%" alt="Autumn: orange crowns in low evening light">
+</p>
 
 - **Walkable.** Walk around on foot with physics collisions, open doors and go
   inside buildings. You can also switch to orbit and isometric cameras.
@@ -20,6 +27,24 @@ from above. Bocian shows rural Poland from the ground, as it changes over time.
   styles all use the same geographic data.
 - **No server.** It is a static site. A scene file you open stays in your
   browser's cache and is never uploaded.
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/screenshots/07-winter-village-dusk.webp" alt="At ground level in front of the church, a fox on the snow"></td>
+    <td width="33%"><img src="docs/screenshots/08-winter-en57.webp" alt="EN57 and EN76 trains passing under the overhead wires in snow"></td>
+    <td width="33%"><img src="docs/screenshots/09-blizzard-village.webp" alt="Blizzard over the village, lit windows and street lamps"></td>
+  </tr>
+  <tr>
+    <td><b>On foot</b> in front of the church</td>
+    <td><b>EN57 and EN76</b> under the wires</td>
+    <td><b>Blizzard</b> over lit windows</td>
+  </tr>
+</table>
+
+**[Browse all 24 full-HD screenshots](docs/screenshots/README.md)**: the
+blizzard, fog during the thaw, the beaver bend in spring, the lake at summer
+dusk. Map data: [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+SRTM and GUGiK.
 
 Every view can be set from the URL, so you can share or bookmark a moment:
 
