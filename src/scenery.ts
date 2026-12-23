@@ -127,9 +127,9 @@ export function scenery(scene: T.Scene, district: District) {
   // when the eye crosses a tile border. Layers are authored as additions, not duplicates.
   const margin = TILE / Math.SQRT2
   const near = 55 + margin, middle = 145 + margin
-  return (eye: T.Vector3, altitude: number, night: number, wet:boolean, quality:Quality) => {
+  return (camera:T.Camera, eye:T.Vector3, altitude:number, night:number, wet:boolean, quality:Quality) => {
     reflect(eye,quality.reflections)
-    canopy(eye,altitude>quality.foliage+20 ? 0 : quality.foliage,quality.wind)
+    canopy(camera,eye,altitude,quality)
     // Smooth wet asphalt catches the sun and the specular streak under each lamp.
     pavement.color.setHex(wet ? 0x919ba4 : 0xffffff)
     pavement.specular.setHex(wet ? 0xacbdcf : 0x101010)

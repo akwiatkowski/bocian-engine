@@ -139,7 +139,7 @@ function show(district: District) {
         fog.density = plan ? 0.00032 : (time===2 ? 0.0045 : 0.0028)*Math.min(1,150/Math.max(1,range))
         if (settings.wet) fog.density *= 1.5
         air(camera.position,anchor,time,settings.wet)
-        detail(plan ? anchor : camera.position,plan ? range*0.55 : camera.position.y-anchor.y,night,settings.wet,quality)
+        detail(camera,plan ? anchor : camera.position,plan ? range*0.55 : camera.position.y-anchor.y,night,settings.wet,quality)
         oldPosition.copy(camera.position)
         oldRotation.copy(camera.quaternion)
         oldRange = range
@@ -165,7 +165,7 @@ function show(district: District) {
         count++
         if (now-since >= 1000) {
           const info = renderer.info.render
-          stats.textContent = `${Math.round(count*1000/(now-since))} fps · ${info.drawCalls} draws · ${Math.round(info.triangles/1000)}k tris · ${renderer.backend.constructor.name}`
+          stats.textContent = `${Math.round(count*1000/(now-since))} fps · ${info.drawCalls} draws · ${Math.round(info.triangles/1000)}k tris · ${'isWebGPUBackend' in renderer.backend ? 'WebGPU' : 'WebGL'}`
           count = 0; since = now
         }
       } else since = now

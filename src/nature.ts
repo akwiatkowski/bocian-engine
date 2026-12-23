@@ -461,8 +461,8 @@ function shrubs(b: Batch, x: number, y: number, z: number, shade: boolean, rand:
   const snow = b.season === 'winter'
   b.level = 1
   if (shade && rand() < WOODS[b.style].spruce) {
-    b.cone(x, y + size * 0.66, z, size * 0.71, size * 1.5, 0x345b3a, yaw)
-    b.cone(x, y + size * 1.28, z, size * 0.48, size * 1.34, snow ? SNOW : 0x60884a, yaw + 1)
+    b.cone(x, y + size * 0.66, z, size * 0.71, size * 1.5, 0x345b3a, yaw, 'spruce')
+    b.cone(x, y + size * 1.28, z, size * 0.48, size * 1.34, snow ? SNOW : 0x60884a, yaw + 1, 'spruce')
     return
   }
   if (snow) {

@@ -117,7 +117,7 @@ function willow(b: Batch, land: Land, x: number, y: number, z: number, dx: numbe
   b.beam(knee, fork, size * 0.69, size * 0.6, bark)
   b.blob(...knee, size * 0.56, size * 0.66, size * 0.6, 0x604e3c)
   if (pollard) b.blob(...fork, 0.81 * size, 0.65 * size, 0.81 * size, bark)
-  if (!bare) b.blob(fork[0], fork[1] + size * 2.42, fork[2], size * 2.9, size * 2.1, size * 2.64, leaf)
+  if (!bare) b.blob(fork[0], fork[1] + size * 2.42, fork[2], size * 2.9, size * 2.1, size * 2.64, leaf, 0, 'leaves')
   for (let i = 0; i < 7; i++) {
     const a = i * TAU / 7 + rand() * 0.42
     const u = Math.cos(a), v = Math.sin(a)
@@ -132,10 +132,10 @@ function willow(b: Batch, land: Land, x: number, y: number, z: number, dx: numbe
       b.beam(tip, end, 0.081, 0.077, 0x785940)
       if (winter) b.blob(...elbow, 0.45 * size, 0.19, 0.45 * size, 0xe1e7e8)
     } else {
-      b.blob(...tip, size * 1.72, size * 1.81, size * 1.44, i % 2 ? shade : leaf, a)
-      b.blob(tip[0] + u * size, tip[1] - size, tip[2] + v * size, size, size * 2.04, size, leaf, a)
+      b.blob(...tip, size * 1.72, size * 1.81, size * 1.44, i % 2 ? shade : leaf, a, 'leaves')
+      b.blob(tip[0] + u * size, tip[1] - size, tip[2] + v * size, size, size * 2.04, size, leaf, a, 'leaves')
       b.level = 1
-      b.blob(tip[0], tip[1] + size, tip[2], size * 1.33, size * 1.13, size * 1.26, sun, a)
+      b.blob(tip[0], tip[1] + size, tip[2], size * 1.33, size * 1.13, size * 1.26, sun, a, 'leaves')
     }
     // Pendulous sprays hang below the crown, nearly touching the water.
     b.level = 1
