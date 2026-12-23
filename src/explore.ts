@@ -9,7 +9,7 @@ export function exploration(nav:Navigation,district:District) {
   const visited=new Set<string>()
   let until=0, previous=''
   action.onclick=()=>nav.doors.toggle()
-  return (now:number)=>{
+  function update(now:number) {
     const walking=nav.mode==='walk'
     const text=walking ? nav.doors.action : ''
     if (text!==previous) {
@@ -30,4 +30,5 @@ export function exploration(nav:Navigation,district:District) {
     }
     if (found.hidden!==(now>=until)) found.hidden=now>=until
   }
+  return Object.assign(update,{visited})
 }

@@ -10,7 +10,7 @@ const WALK = 2.2 // m/s, brisk exploration pace
 const FOV = 46 // narrower than walking, to emphasize the model-like aerial perspective
 const MIN_RANGE = 12, MAX_RANGE = 520 // metres to orbit target
 export type Mode = 'orbit' | 'plan' | 'walk'
-interface Pose {
+export interface Pose {
   mode: Mode
   landmark: string
   x: number

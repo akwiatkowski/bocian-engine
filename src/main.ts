@@ -12,7 +12,8 @@ import { panorama } from './panorama'
 import { life } from './life'
 import { exploration } from './explore'
 import { wildlife } from './wildlife'
-import { journal } from './journal'
+import { journal,readJournal,writeJournal,validateJournal } from './journal'
+import { experimentPanel,experimentScene,replayExperiment,restored } from './experiment'
 import { railTraffic } from './trains'
 import { graphics } from './quality'
 import { SEASON_DAY, Simulation } from './simulation/engine'
@@ -40,6 +41,7 @@ const settings = options(query)
 let lightingMode = query.has('light') ? Number(query.get('light')) : AUTO_LIGHT
 
 function simulation(district:District) {
+  if (restored) return replayExperiment(district,restored)
   const saved = sessionStorage.getItem('bocian-timeline')
   sessionStorage.removeItem('bocian-timeline')
   const hours = Number(query.get('hours') ?? NaN)
@@ -72,7 +74,7 @@ function resize() {
   dirty = true
 }
 
-function load(source: string) {
+function load(source:string,search=location.search) {
   const {promise,resolve,reject} = Promise.withResolvers<District>()
   const worker = new Worker(new URL('./worker.ts', import.meta.url), {type:'module'})
   worker.onmessage = ({data}) => {
@@ -81,11 +83,11 @@ function load(source: string) {
     else resolve(data)
   }
   worker.onerror = event => { worker.terminate(); reject(new Error(event.message)) }
-  worker.postMessage({url:source, search:location.search})
+  worker.postMessage({url:source,search})
   return promise
 }
 
-function show(district: District) {
+function show(district:District,survey:Blob) {
   const scene = new T.Scene()
   const engine = simulation(district)
   const {environment,detail,illumination,refresh} = scenery(scene,district,engine.state)
@@ -108,6 +110,8 @@ function show(district: District) {
     nav.restore(JSON.parse(pose))
   }
   const controls = panorama(nav,district,engine,settings.style,()=>lightingMode)
+  experimentPanel({scene:survey,engine,nav,explore,style:settings.style,lighting:()=>lightingMode,load,
+    journal:{snapshot:()=>readJournal(district),validate:validateJournal,restore:value=>writeJournal(district,value)}})
   const notes = journal(district,nav,engine)
   document.querySelector<HTMLButtonElement>('#lab')!.onclick = () => lab.openLab(engine,nav,district,renderer)
   document.querySelector('h1')!.textContent = district.name
@@ -264,15 +268,14 @@ filePicker.onchange = async () => {
   location.assign('?local')
 }
 async function start() {
-  let url = new URL(query.get('scene') || './mialy.json.gz',location.href).href
-  if (query.has('local')) {
-    const scene = await (await caches.open('bocian-scenes')).match('./local-scene')
-    if (!scene) throw new Error('Local map is no longer available. Open the default map to import it again.')
-    url = URL.createObjectURL(await scene.blob())
+  const scene = await experimentScene(query)
+  const url = URL.createObjectURL(scene)
+  try {
+    const [district] = await Promise.all([load(url),renderer.init(),RAPIER.init()])
+    show(district,scene)
+  } finally {
+    URL.revokeObjectURL(url)
   }
-  const [district] = await Promise.all([load(url),renderer.init(),RAPIER.init()])
-  if (url.startsWith('blob:')) URL.revokeObjectURL(url)
-  show(district)
 }
 start().catch(error => {
   console.error(error)

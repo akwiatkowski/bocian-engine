@@ -1,0 +1,16 @@
+#experiment { border-block: 1px solid #fff3; padding-bottom: 9px; }
+#experiment[open] summary { margin-bottom: 9px; }
+#experiment summary, #save-experiment, #bookmarks span { color: var(--gold); }
+#experiment input[type=text] {
+  flex: 1; min-width: 0; height: 34px; padding: 0 8px; border: 1px solid #fff4;
+  border-radius: 9px; background: #112421; font: inherit; color: inherit;
+}
+#bookmarks button:first-child {
+  flex: 1; min-width: 0; height: auto; min-height: 34px; padding-block: 6px;
+  justify-content: flex-start; line-height: 1.3; text-align: left; overflow-wrap: anywhere;
+}
+#bookmarks span { font: 12px monospace; }
+#save-experiment, #open-experiment { flex: 1; padding-inline: 5px; }
+#experiment [role=status] { color: var(--gold); overflow-wrap: anywhere; }
+#experiment p:last-child { margin-bottom: 0; }
+#experiment button:disabled { opacity: .6; cursor: progress; }
