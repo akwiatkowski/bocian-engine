@@ -115,6 +115,35 @@ export function agriculture(scene:T.Scene,district:District) {
   const growth=new Map<number,Growth>()
   const sites=new Float32Array(LIMIT*6)
   let used=0, revision=-1, wild=false
+  // Only sites in the current camera window can affect these two GPU buffers.
+  // Keep the sampled values: seeking in the lab may mutate the grid in place.
+  const inputs=['drought','shade','windX','windZ','wind','snow','wetness','succession'] as const
+  let samples=new Float32Array(0)
+  function localChanges(state:WorldState,eye:T.Vector3) {
+    const grid=state.environment
+    const radius=RADIUS+PITCH // include jittered edge plants
+    const first=cell(grid,eye.x-radius,eye.z-radius), last=cell(grid,eye.x+radius,eye.z+radius)
+    const width=last%grid.cols-first%grid.cols+1
+    const count=width*(1+Math.floor((last-first)/grid.cols))*inputs.length
+    if (samples.length<count) samples=new Float32Array(count)
+    let changed=false, resow=false, n=0
+    for (const layer of inputs) {
+      for (let row=first;row<=last;row+=grid.cols) for (let k=row;k<row+width;k++,n++) {
+        const value=grid[layer][k]
+        if (value===samples[n]) continue
+        samples[n]=value
+        changed=true
+        if (layer==='succession') resow=true
+      }
+    }
+    for (const [id,old] of growth) {
+      const field=fields[id-1]
+      const next=state.plants.growth(field?.crop ?? 'grass',state,field?.offsetDays ?? 0)
+      if (next.height!==old.height || next.density!==old.density || next.autumn!==old.autumn || next.bloom!==old.bloom) changed=true
+      growth.set(id,next)
+    }
+    return {changed,resow}
+  }
 
   function groundIndex(x:number,z:number) {
     if (Math.abs(x)>grid.halfWidth || Math.abs(z)>grid.halfDepth) return -1
@@ -175,10 +204,15 @@ export function agriculture(scene:T.Scene,district:District) {
   return (state:WorldState,eye:T.Vector3)=>{
     const moved=previous.distanceToSquared(eye)>=9
     if (!moved && revision===state.revision) return
-    if (moved || wild || state.rewildSince!==null) locate(eye,state)
     revision=state.revision
+    const abandoned=state.rewildSince!==null && state.hours>state.rewildSince
+    const window=moved ? eye : previous
+    const {changed,resow}=localChanges(state,window)
+    if (moved || wild!==abandoned || (abandoned && resow)) {
+      locate(window,state)
+      growth.clear()
+    } else if (!changed) return
     leaves.mesh.count=heads.mesh.count=0
-    growth.clear()
     const env=state.environment
     for (let i=0;i<used;i+=6) {
       const id=sites[i], x=sites[i+1], y=sites[i+2], z=sites[i+3]

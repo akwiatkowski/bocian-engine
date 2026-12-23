@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import type { Ground } from './batch'
 import { fieldColor } from './fields'
-import { SurfaceChanges } from './surfaceChanges'
+import { Change, SurfaceChanges } from './surfaceChanges'
 import type { District } from './generate'
 import { clamp, Zone } from './land/grid'
 import { roadSurfaces } from './land/roadSurfaces'
@@ -26,7 +26,7 @@ export function surfaces(scene:T.Scene, district:District, pavement:T.MeshPhongM
   const decks = deckSamples(ground,district.decks)
   const crops = fields.map(()=>new T.Color())
   const pigments:number[]=[]
-  const changes=new SurfaceChanges(ground,fieldIds,PATCH)
+  const changes=new SurfaceChanges(ground,fieldIds,PATCH,zones)
   const costs={milliseconds:0,patches:0,total:patches.length}
   let previousDetail:WorldState['detail']
   let previousPuddles=-1,previousWetness=-1
@@ -58,10 +58,12 @@ export function surfaces(scene:T.Scene, district:District, pavement:T.MeshPhongM
     if (!refresh) changes.update(state,grass.density,foliage.autumn,pigments)
     for (const patch of patches) {
       const {position,color,start,width,center,extent} = patch
+      const change=refresh ? Change.Paint : changes.changed(start)
       if (!refresh) {
-        if (state.detail===previousDetail && !changes.changed(start)) continue
+        if (state.detail===previousDetail && change===Change.None) continue
         costs.patches++
       }
+      const reshape=change===Change.Shape
       if (refresh && !patch.detailed && (center.x-eyeX)**2+(center.z-eyeZ)**2>(radius+extent)**2) continue
       patch.detailed = false
       let moved = false, liquid = false
@@ -80,7 +82,7 @@ export function surfaces(scene:T.Scene, district:District, pavement:T.MeshPhongM
           // Ice is the actual top of the height field. The submerged triangles
           // meet it along the same zero-depth contour used by the walker.
           if (y<waterY) {
-            if (refresh) continue
+            if (!reshape) continue
             const rise = iceFreeboard(pond>POND_DEPTH ? 1 : lake[i],waterY-y,environment.ice[k],snow,grain)
             if (rise) {
               y = waterY+rise
@@ -123,7 +125,7 @@ export function surfaces(scene:T.Scene, district:District, pavement:T.MeshPhongM
             if (pack) tint.lerp(forest ? SHADE : SNOW,clamp(pack*18)*(0.86+grain*0.13))
           }
           color.setXYZ(p,tint.r,tint.g,tint.b)
-          if (refresh) continue
+          if (!reshape) continue
           y = Math.fround(y)
           if (position.getY(p)!==y) {
             position.setY(p,y)
@@ -138,7 +140,7 @@ export function surfaces(scene:T.Scene, district:District, pavement:T.MeshPhongM
       }
       if (moved) position.needsUpdate = true
       color.needsUpdate = true
-      if (!refresh) patch.inundate(liquid,surface,clearance)
+      if (reshape) patch.inundate(liquid,surface,clearance)
     }
   }
   return update

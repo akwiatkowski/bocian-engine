@@ -47,14 +47,16 @@ export function exposure(grid:Environment) {
     track.color.setScalar(1+m.snow*7)
     rut.color.setScalar(1-0.58*m.mud)
     rut.visible = m.snow<0.16
+    let changed = raster.version===0
     for (let i=0,p=0; i<g.snow.length; i++,p+=4) {
       // 12 cm closes the roof cover. Other channels are normalized fractions.
-      bytes[p] = 255*Math.min(1,g.snow[i]/0.12)
-      bytes[p+1] = 255*g.drought[i]
-      bytes[p+2] = 255*g.flood[i]
-      bytes[p+3] = 255*g.wetness[i]
+      const snow=Math.trunc(255*Math.min(1,g.snow[i]/0.12)), dry=Math.trunc(255*g.drought[i])
+      const flooded=Math.trunc(255*g.flood[i]), wet=Math.trunc(255*g.wetness[i])
+      if (snow===bytes[p] && dry===bytes[p+1] && flooded===bytes[p+2] && wet===bytes[p+3]) continue
+      changed=true
+      bytes[p]=snow; bytes[p+1]=dry; bytes[p+2]=flooded; bytes[p+3]=wet
     }
-    raster.needsUpdate = true
+    if (changed) raster.needsUpdate = true
   }
   return {finish,solid,garden,pumpkin,track,rut,light,update}
 }
