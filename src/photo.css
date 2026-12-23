@@ -1,0 +1,17 @@
+#photo-mode { padding-bottom: 9px; border-top: 1px solid #fff3; }
+#photo-mode summary, #photo-mode label span, #photo-mode [role=status], #photo-png { color: var(--gold); }
+#photo-mode[open] summary { margin-bottom: 9px; }
+#photo-mode label {
+  display: grid; align-items: center; grid-template-columns: 7.3em 1fr 4.7em;
+  gap: 5px; font-size: 12px; min-height: 31px;
+}
+#photo-mode label span { text-align: right; }
+#photo-mode label:has(:disabled), #photo-mode button:disabled { opacity: .55; }
+#photo-mode :disabled { cursor: not-allowed; }
+#photo-mode .line button { flex: 1; padding-inline: 5px; }
+#photo-mode [role=status] { overflow-wrap: anywhere; margin-bottom: 0; }
+#photo-mode [role=status]:empty { margin: 0; }
+#postcard-url, #saved-shots select { width: 100%; }
+#postcard-url { background: #112421; color: inherit; border: 1px solid #fff4; border-radius: 9px; padding: 8px; }
+#saved-shots a { color: #b7dce0; font-size: 12px; text-underline-offset: 3px; }
+#saved-shots .line button { flex: none; padding-inline: 10px; }

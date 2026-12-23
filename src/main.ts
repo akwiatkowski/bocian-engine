@@ -6,7 +6,8 @@ import { Navigation, type Mode } from './navigation'
 import { scenery } from './scenery'
 import { AUTO_LIGHT, lighting, type Sunlight } from './light'
 import { soundscape } from './sound'
-import { atmosphere, lens } from './air'
+import { atmosphere } from './air'
+import { photoMode, readPostcard } from './photo'
 import { options } from './options'
 import { panorama } from './panorama'
 import { life } from './life'
@@ -38,6 +39,7 @@ const help = document.querySelector('dialog')!
 const stats = document.querySelector<HTMLOutputElement>('#stats')!
 const recovery = takeRecovery(sessionStorage,location.href)
 const query = new URLSearchParams(location.search)
+const postcard = recovery ? undefined : readPostcard(new URL(location.href))
 const forceWebGL = !!recovery || query.get('backend')==='webgl2'
 const renderer = new T.WebGPURenderer({canvas,antialias:true,powerPreference:'high-performance',forceWebGL})
 renderer.shadowMap.enabled = true
@@ -50,6 +52,7 @@ const settings = options(query)
 let lightingMode = recovery?.light ?? (query.has('light') ? Number(query.get('light')) : AUTO_LIGHT)
 
 function initialClock():InitialClock {
+  if (postcard) return postcard.clock
   if (restored) return experimentClock(restored)
   const saved = sessionStorage.getItem('bocian-timeline')
   sessionStorage.removeItem('bocian-timeline')
@@ -105,7 +108,7 @@ async function show(district:District,survey:Blob) {
   const light = lighting(scene,district.lights)
   let sky:Sunlight
   const air = atmosphere(scene,district)
-  const lenses = new Map<T.Camera,T.PostProcessing>()
+  let motionSeconds = recovery?.motionSeconds ?? postcard?.motionSeconds ?? 0
   weather.onclick = () => engine.setScenario(engine.state.scenario==='rain' ? 'natural' : 'rain')
   const colony = beavers(scene,district)
   const dam = engine.state.environment.beaverDams?.[0]
@@ -132,6 +135,8 @@ async function show(district:District,survey:Blob) {
   const controls = panorama(nav,district,engine,settings.style,()=>lightingMode)
   const snapshot = experimentPanel({scene:survey,engine,nav,explore,style:settings.style,lighting:()=>lightingMode,load,
     journal:{snapshot:()=>readJournal(district),validate:validateJournal,restore:value=>writeJournal(district,value)}})
+  const photo = photoMode({renderer,scene,survey,engine,nav,style:settings.style,postcard,
+    lighting:()=>lightingMode,motion:()=>motionSeconds,optics:recovery?.optics,redraw:()=>{dirty=true}})
   const notes = journal(district,nav,engine)
   document.querySelector<HTMLButtonElement>('#lab')!.onclick = () => lab.openLab(engine,nav,district,renderer)
   document.querySelector('h1')!.textContent = district.name
@@ -182,12 +187,11 @@ async function show(district:District,survey:Blob) {
   let previous = performance.now(), since = previous, count = 0, oldRange = 0
   let first = true
   let lastFrame = 0, night = 0, lastHours = -1
-  let motionSeconds = recovery?.motionSeconds ?? 0
-  if (recovery) drive(0,engine.state)
+  if (recovery || postcard) drive(0,engine.state)
   const recover = recoveryHandler(sessionStorage,location.href,!!recovery,()=>{
     const saved=snapshot()
     if (lab.livePose) saved.pose=lab.livePose
-    return {...saved,motionSeconds}
+    return {...saved,motionSeconds,optics:photo.optics}
   },()=>location.reload(),message=>{
     const notice=document.createElement('dialog')
     notice.textContent=message
@@ -225,6 +229,7 @@ async function show(district:District,survey:Blob) {
     if (!shot) motionSeconds+=elapsed
     drive(motionSeconds,state)
     const camera = nav.update(paused || shot ? 0 : Math.min(elapsed,0.06),!!shot)
+    photo.prepare(camera,!!shot)
     if (!shot) explore(now)
     previous = now
     const range = nav.mode === 'walk' ? 0 : nav.distance
@@ -280,14 +285,7 @@ async function show(district:District,survey:Blob) {
         notes.observe(voices,state)
         sound(camera,state,night,clock.hours,voices)
       }
-      if (quality.effects) {
-        let post = lenses.get(camera)
-        if (!post) {
-          post = lens(renderer,scene,camera)
-          lenses.set(camera,post)
-        }
-        post.render()
-      } else renderer.render(scene,camera)
+      photo.render(camera,quality.effects,!!shot)
       layers?.mark('submit')
       shot?.afterRender()
       if (first) {

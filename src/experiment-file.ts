@@ -7,16 +7,18 @@ import { DAY, SCENARIO_HOURS, siteLocation } from './simulation/models'
 import { outsideSurvey, type Point, type Ring, type World } from './world'
 
 export interface Bookmark { name:string; pose:Pose }
-export interface ExperimentState {
+export interface ViewState {
   hours:number
   timeline:readonly Episode[]
   fog:number|null
   rewildSince:number|null
-  rate:number // simulated hours per second, retained even when paused
-  playing:boolean
   style:Style
   light:number
   pose:Pose
+}
+export interface ExperimentState extends ViewState {
+  rate:number // simulated hours per second, retained even when paused
+  playing:boolean
   bookmarks:Bookmark[]
   visited:string[]
   journal:unknown
@@ -47,9 +49,8 @@ function checkPose(p:Pose) {
     && between(p.x,-100000,100000) && between(p.z,-100000,100000) && Number.isFinite(p.yaw)
     && between(p.tilt,-Math.PI/2,Math.PI/2) && between(p.distance,12,520),'camera pose')
 }
-function checkState(s:ExperimentState) {
-  check(s && between(s.hours,0,LAST_HOUR) && [0.1,1,6,24,168,720].includes(s.rate)
-    && typeof s.playing==='boolean','simulation clock')
+export function checkView(s:ViewState) {
+  check(s && between(s.hours,0,LAST_HOUR),'simulation clock')
   check(styles.includes(s.style) && Number.isInteger(s.light) && between(s.light,0,3),'style or lighting')
   check(s.fog===null || between(s.fog,0,1),'fog')
   check(s.rewildSince===null || Number.isInteger(s.rewildSince) && between(s.rewildSince,0,LAST_HOUR),'rewild date')
@@ -62,6 +63,10 @@ function checkState(s:ExperimentState) {
     previous = event.start
   }
   checkPose(s.pose)
+}
+function checkState(s:ExperimentState) {
+  checkView(s)
+  check([0.1,1,6,24,168,720].includes(s.rate) && typeof s.playing==='boolean','simulation clock')
   check(Array.isArray(s.bookmarks),'bookmarks')
   const names = new Set<string>()
   for (const bookmark of s.bookmarks) {

@@ -1,8 +1,9 @@
 import type { ExperimentState } from './experiment-file'
+import type { Optics } from './postcard'
 
 // One handoff for this tab, never a permanent downgrade or a reload loop.
 const KEY='bocian-device-recovery'
-export interface Recovery extends ExperimentState { motionSeconds:number }
+export interface Recovery extends ExperimentState { motionSeconds:number; optics:Optics }
 
 export function takeRecovery(storage:Storage,url:string):Recovery | undefined {
   const saved=storage.getItem(KEY)

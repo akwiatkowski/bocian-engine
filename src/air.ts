@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { float, mix, mrt, output, pass, normalView, positionGeometry, time as elapsed, uniform, vec2, vec3, uv } from 'three/tsl'
 import { bindAxes, localShift } from './instanceSpace'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
+import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import type { District } from './generate'
 import { Grid, Zone } from './land/grid'
@@ -9,10 +10,29 @@ import type { Sunlight } from './light'
 import { cell, type WorldState } from './simulation/contracts'
 import { random } from './world'
 
+export type Lens = (exposure:number,focusMeters:number,depthMeters:number)=>void
+
+export function lens(renderer:T.WebGPURenderer,scene:T.Scene,camera:T.Camera,effects:boolean):Lens {
+  const image = pass(scene,camera)
+  const film = effects ? grade(image,camera) : image.getTextureNode('output')
+  const gain = uniform(1), focus = uniform(1), depth = uniform(1)
+  const sharp = new T.PostProcessing(renderer,film.rgb.mul(gain))
+  let blurred:T.PostProcessing|undefined
+  return (exposure,focusMeters,depthMeters)=>{
+    gain.value = 2 ** exposure
+    if (!depthMeters) return sharp.render()
+    // View-space depth and both focus controls are in metres. Only allocate
+    // the half-resolution bokeh passes when a photographer actually uses them.
+    focus.value = focusMeters
+    depth.value = depthMeters
+    blurred ??= new T.PostProcessing(renderer,dof(film,image.getViewZNode(),focus,depth,7).rgb.mul(gain))
+    blurred.render()
+  }
+}
+
 // GTAO is evaluated from scene depth at half resolution. Geometry is still
 // rendered at native resolution; the final glow uses only HDR highlights.
-export function lens(renderer: T.WebGPURenderer, scene: T.Scene, camera: T.Camera) {
-  const image = pass(scene,camera)
+function grade(image:T.PassNode,camera:T.Camera) {
   const color = image.getTextureNode('output')
   image.setMRT(mrt({output, normal:normalView}))
   const shade = ao(image.getTextureNode('depth'),image.getTextureNode('normal'),camera)
@@ -25,7 +45,7 @@ export function lens(renderer: T.WebGPURenderer, scene: T.Scene, camera: T.Camer
   const falloff = uv().sub(vec2(0.5)).length().smoothstep(0.32,0.74)
   const framed = lit.add(halo.rgb).mul(float(1).sub(falloff.mul(0.14)))
   const luminance = framed.dot(vec3(0.2126,0.7152,0.0722)) // Rec. 709 linear luminance
-  return new T.PostProcessing(renderer,mix(vec3(luminance),framed,1.08))
+  return mix(vec3(luminance),framed,1.08)
 }
 
 // Axially feathered ribbons: no sprites or painted fog. Each cross-section
