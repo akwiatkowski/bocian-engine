@@ -54,11 +54,18 @@ demo scene, **Miały** (1 km², 307 buildings), loads by itself.
 | Look around | drag · `Q` / `E` |
 | Orbit / iso / walk camera | `O` / `I` / `F` |
 | Open a nearby door | `X` |
+| Enter or leave a cellar, well, bunker or culvert at a marked access point | `U` |
+| Toggle the flashlight on foot | `L` |
 | Day / dusk / night | `1` / `2` / `3` |
 | Time & weather panel | `C` · play/pause `Space` · day `[` / `]` |
 | Rain / natural weather | `R` |
 | Inspect landscape (maps, plant data) | `M` |
 | Graphics settings · frame rate | `G` · `P` |
+
+To measure rendering on your map, open **Time & weather → Scenario lab** and
+select **Benchmark · moving camera**. The report includes frame times, draw
+calls, triangles and available memory metrics. Import an urban survey for the
+city route; on small maps the last route covers the densest built-up block.
 
 ### URL options
 
