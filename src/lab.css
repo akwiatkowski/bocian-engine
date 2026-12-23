@@ -39,6 +39,15 @@ body:has(#scenario-lab[open]) main { visibility: hidden; }
 #scenario-lab select:first-child { flex: 1; }
 #scenario-lab select:disabled { opacity: 0.7; cursor: default; }
 #scenario-lab progress { width: 100%; height: 6px; margin-top: 9px; accent-color: var(--gold); }
+#scenario-lab fieldset { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; }
+#scenario-lab fieldset label { display: flex; align-items: center; gap: 7px; margin: 7px 0; font-size: 12px; }
+#scenario-lab fieldset input { min-width: 0; margin: 0; accent-color: var(--gold); }
+#scenario-lab input[type=file] { flex: 1; font: inherit; }
+#scenario-lab details { border-top: 1px solid #fff3; padding: 8px 0; }
+#scenario-lab summary { cursor: pointer; line-height: 1.6; }
+#scenario-lab summary::marker { color: var(--gold); }
+#scenario-lab summary:hover { color: var(--gold); }
+#scenario-lab .delta { font: 11px/1.6 monospace; color: #b7dce0; margin-left: 14px; }
 #scenario-lab section select { margin: 12px 0; width: 100%; }
 #scenario-lab .prints {
   display: grid;

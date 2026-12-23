@@ -23,13 +23,13 @@ export class Frame {
 
   constructor(private previous:number,public motionSeconds:number) {}
 
-  begin(now:number,paused:boolean,preview:boolean) {
+  begin(now:number,paused:boolean,preview:boolean,routeSeconds?:number) {
     this.elapsed=(now-this.previous)/1000
     this.previous=now
     this.enteringOrLeaving=this.preview!==preview
     this.preview=preview
     if (!preview) this.motionSeconds+=this.elapsed
-    this.seconds=this.motionSeconds
+    this.seconds=routeSeconds ?? this.motionSeconds
     this.navigationStep=paused || preview ? 0 : Math.min(this.elapsed,MAX_NAV_STEP)
     this.animationStep=paused || preview || !this.previousDraw ? 0 : (now-this.previousDraw)/1000
   }

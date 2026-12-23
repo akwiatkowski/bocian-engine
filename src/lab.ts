@@ -7,12 +7,15 @@ import type { LiveClock } from './simulation/live'
 import { DAY, YEAR } from './simulation/models'
 import { changedPercent, compareAt, trial, type Route } from './scenarios'
 import { LayerTimings } from './layerTimings'
-import { flightPose, timings, traverses } from './benchmark'
+import type { GpuStats } from './gpuTimings'
+import { benchmarkRoutes, timings } from './benchmark'
+import { compareReports, type BenchmarkReport } from './benchmarkReport'
+import type { Quality } from './quality'
 import './lab.css'
 
 // A rendered frame, not just a browser animation tick. Resolve before the
 // compositor clears the WebGPU/WebGL drawing buffer so we can copy its pixels.
-export let sample:{simulation:Simulation; afterRender():void}|undefined
+export let sample:{simulation:Simulation; motionSeconds?:number; afterRender():void}|undefined
 export let livePose:Pose|undefined
 export let layers:LayerTimings|undefined
 
@@ -20,13 +23,13 @@ export let layers:LayerTimings|undefined
 // frame or the async PNG encoder. Supplied by the live renderer and lab.
 export const terrainCosts = {milliseconds:0,patches:0,total:0}
 
-function frame(simulation:Simulation,signal:AbortSignal) {
+function frame(simulation:Simulation,signal:AbortSignal,motionSeconds?:number) {
   signal.throwIfAborted()
   const {promise,resolve,reject} = Promise.withResolvers<void>()
   const cancel = ()=>reject(signal.reason)
   const timer = setTimeout(()=>reject(new Error('No rendered frame in 20 seconds')),20000)
   signal.addEventListener('abort',cancel,{once:true})
-  sample = {simulation,afterRender:resolve}
+  sample = {simulation,motionSeconds,afterRender:resolve}
   return promise.finally(()=>{
     clearTimeout(timer)
     signal.removeEventListener('abort',cancel)
@@ -38,6 +41,10 @@ function memory(renderer:T.WebGPURenderer) {
   return {...renderer.info.memory,heapBytes:browser.memory?.usedJSHeapSize ?? null}
 }
 
+function gpuLabel(stats:GpuStats|null) {
+  if (!stats) return 'GPU timestamps unavailable'
+  return `GPU ms · Scene ${stats.scene.toFixed(2)} · Shadows ${stats.shadows.toFixed(2)} · Reflections ${stats.reflections.toFixed(2)} · Post ${stats.postprocess.toFixed(2)} (${stats.samples} frames)`
+}
 const REVIEW_PERCENT = 5
 const modes:Record<Mode,string> = {orbit:'Orbit',plan:'Iso',walk:'Walk'}
 type View = {index:number; mode:Mode}
@@ -61,6 +68,13 @@ async function photograph(simulation:Simulation,nav:Navigation,view:View,rendere
     previous = now
   }
   if (nav.mode!==view.mode) throw new Error(`No dry landing at ${nav.pose().landmark}`)
+  const pixels=capture(renderer,image)
+  const {drawCalls,triangles} = renderer.info.render
+  return {pixels,shot:{png:image.canvas.toDataURL(),pose:nav.pose(),intervals,drawCalls,triangles,memory:memory(renderer),
+    simulationMs:{...simulation.costs},terrain:{...terrainCosts},layerMs:layers.average(),gpuMs:await layers.gpu?.finish() ?? null}}
+}
+
+function capture(renderer:T.WebGPURenderer,image:CanvasRenderingContext2D) {
   const {width,height} = image.canvas
   image.drawImage(renderer.domElement,0,0,width,height)
   const pixels = image.getImageData(0,0,width,height).data
@@ -69,9 +83,7 @@ async function photograph(simulation:Simulation,nav:Navigation,view:View,rendere
     flat = pixels[i]===pixels[0] && pixels[i+1]===pixels[1] && pixels[i+2]===pixels[2]
   }
   if (flat) throw new Error('Empty frame: the renderer produced a single colour')
-  const {drawCalls,triangles} = renderer.info.render
-  return {pixels,shot:{png:image.canvas.toDataURL(),pose:nav.pose(),intervals,drawCalls,triangles,memory:memory(renderer),
-    simulationMs:{...simulation.costs},terrain:{...terrainCosts},layerMs:layers.average()}}
+  return pixels
 }
 
 async function compareView(playback:Simulation,seek:Simulation,nav:Navigation,view:View,
@@ -85,6 +97,7 @@ async function compareView(playback:Simulation,seek:Simulation,nav:Navigation,vi
 }
 
 interface Shot {
+  gpuMs:GpuStats|null
   layerMs:Record<string,number>
   simulationMs:Simulation['costs']
   terrain:typeof terrainCosts
@@ -130,30 +143,36 @@ function watchRenderer(renderer:T.WebGPURenderer,stop:AbortController) {
   if (renderer._isDeviceLost) fail('Graphics device lost. Reload the landscape.')
 }
 
-const WARM_FRAMES=12 // let visibility buffers and render pipelines settle
-const RUN_FRAMES=90 // identical poses across GPUs, about 1.5 s at 60 Hz
+function benchmarkSample(nav:Navigation,renderer:T.WebGPURenderer,image:CanvasRenderingContext2D) {
+  capture(renderer,image)
+  const {x,y,z}=nav.target
+  return {x,y,z,png:image.canvas.toDataURL()}
+}
+
 async function benchmark(simulation:Simulation,nav:Navigation,district:District,renderer:T.WebGPURenderer,
-                         signal:AbortSignal,table:HTMLElement,progress:HTMLProgressElement,status:HTMLElement) {
-  const routes=traverses(district)
-  const runs=[]
-  const landmark=nav.pose().landmark
-  const rows=document.createElement('dl')
-  rows.className='readings'
+                         signal:AbortSignal,table:HTMLElement,progress:HTMLProgressElement,status:HTMLElement,
+                         image:CanvasRenderingContext2D,report:BenchmarkReport) {
+  const {runs,warmFrames,runFrames}=report
+  const q=report.quality
+  const settings=document.createElement('p')
+  settings.textContent=`${report.backend} · ${report.width} × ${report.height} · ${report.adaptive ? 'Auto' : 'Manual'} · ${q.resolution*100}% · Leaves ${q.foliage} m · Wind ${q.wind ? 'on' : 'off'} · Reflections ${q.reflections ? 'on' : 'off'} · Effects ${q.effects ? 'on' : 'off'}`
   table.hidden=false
-  table.append(rows)
-  progress.max=routes.length
-  for (const route of routes) {
-    status.textContent=`Flying over ${route.name.toLowerCase()}…`
-    nav.restore(flightPose(route,0,district.size,landmark),true)
+  table.append(settings)
+  progress.removeAttribute('value')
+  for (const {route,step} of benchmarkRoutes(nav,district,runFrames)) {
+    status.textContent=`Measuring ${route.name}…`
     nav.resize(innerWidth/innerHeight)
-    for (let i=0;i<WARM_FRAMES;i++) await frame(simulation,signal)
+    layers=undefined
+    for (let i=0;i<warmFrames-1;i++) await frame(simulation,signal,0)
+    // Keep encoding outside the timed interval, with a settling frame after readback.
+    const start=benchmarkSample(nav,renderer,image)
+    await frame(simulation,signal,0)
     const intervals:number[]=[]
     let maxTriangles=0, maxDraws=0, peakHeap=memory(renderer).heapBytes
-    layers=new LayerTimings()
+    layers=new LayerTimings(report.profileGpu)
     let last=performance.now()
-    for (let i=1;i<=RUN_FRAMES;i++) {
-      nav.restore(flightPose(route,i/RUN_FRAMES,district.size,landmark),true)
-      await frame(simulation,signal)
+    for (let i=1;i<=runFrames;i++) {
+      await frame(simulation,signal,step(i))
       const now=performance.now()
       intervals.push(now-last)
       last=now
@@ -163,19 +182,89 @@ async function benchmark(simulation:Simulation,nav:Navigation,district:District,
       if (peakHeap!==null) peakHeap=Math.max(peakHeap,memory(renderer).heapBytes ?? 0)
     }
     const stats=timings(intervals)
-    runs.push({route,stats,intervals,maxTriangles,maxDraws,peakHeap,memory:memory(renderer),layerMs:layers.average()})
-    const title=document.createElement('dt'), result=document.createElement('dd')
-    title.textContent=route.name
-    result.textContent=`${stats.fps.toFixed(1)} fps · p95 ${stats.p95Ms.toFixed(1)} ms · worst ${stats.worstMs.toFixed(1)} ms`
-    rows.append(title,result)
-    const count=document.createElement('dt'), heap=document.createElement('dd')
-    count.textContent=`${(maxTriangles/1e6).toFixed(2)} M triangles`
-    heap.textContent=`${maxDraws} draws · ${peakHeap===null ? 'Heap unavailable' : (peakHeap/1048576).toFixed(1)+' MiB heap'}`
-    rows.append(count,heap)
-    progress.value=runs.length
+    const run={route,stats,intervals,maxTriangles,maxDraws,peakHeap,memory:memory(renderer),layerMs:layers.average(),
+      samples:[start,benchmarkSample(nav,renderer,image)],gpuMs:await layers.gpu?.finish() ?? null}
+    signal.throwIfAborted()
+    runs.push(run)
+    const row=document.createElement('details')
+    const summary=document.createElement('summary')
+    summary.textContent=`${route.name} · ${stats.fps.toFixed(1)} fps · p95 ${stats.p95Ms.toFixed(1)} ms · worst ${stats.worstMs.toFixed(1)} ms`
+    const counts=document.createElement('p')
+    counts.textContent=`${maxTriangles.toLocaleString()} triangles · ${maxDraws} draws · ${peakHeap===null ? 'Heap unavailable' : (peakHeap/1048576).toFixed(1)+' MiB heap'}`
+    const prints=document.createElement('div')
+    prints.className='prints'
+    prints.append(printLink(start.png,'Start'),printLink(run.samples[1].png,'Finish'))
+    row.append(summary,counts)
+    if (report.profileGpu) {
+      const gpu=document.createElement('p')
+      gpu.textContent=gpuLabel(run.gpuMs)
+      row.append(gpu)
+    }
+    row.append(prints)
+    table.append(row)
   }
-  status.textContent=`${runs.length} routes · ${RUN_FRAMES} frames each · generation ${district.generationMs?.toFixed(0) ?? 'n/a'} ms`
-  return runs
+  progress.max=progress.value=runs.length
+  status.textContent=`${runs.length} routes · ${warmFrames} warm-up + ${runFrames} timed frames each · generation ${district.generationMs?.toFixed(0) ?? 'n/a'} ms`
+}
+
+function printLink(png:string,label:string) {
+  const link=document.createElement('a')
+  link.download=label+'.png'
+  link.href=png
+  const image=new Image()
+  image.alt=label
+  image.src=png
+  link.append(image,label)
+  return link
+}
+
+function signed(n:number,digits=1) {
+  return (n>0 ? '+' : '')+n.toFixed(digits)
+}
+
+async function showComparison(report:BenchmarkReport,file:File,table:HTMLElement) {
+  if (file.size>24*1048576) throw new Error('Baseline exceeds 24 MiB')
+  const comparisons=compareReports(report,await file.text())
+  const canvas=document.createElement('canvas')
+  canvas.width=report.imageWidth
+  canvas.height=report.imageHeight
+  const image=canvas.getContext('2d',{willReadFrequently:true})!
+  async function pixels(link:HTMLAnchorElement) {
+    const img=link.querySelector('img')!
+    await img.decode()
+    image.drawImage(img,0,0)
+    return image.getImageData(0,0,canvas.width,canvas.height).data
+  }
+  const rows=table.querySelectorAll('details')
+  const routes=[]
+  const displays=[]
+  for (const [i,{samples,delta}] of comparisons.entries()) {
+    const run=report.runs[i]
+    const prints=document.createElement('div')
+    prints.className='prints'
+    const changed=[]
+    for (const [j,shot] of samples.entries()) {
+      const label=j===0 ? 'start' : 'finish'
+      const before=printLink(shot.png,'Baseline · '+label)
+      const now=printLink(run.samples[j].png,'Current · '+label)
+      changed.push(changedPercent(await pixels(before),await pixels(now)))
+      prints.append(before,now)
+    }
+    const heap=delta.peakHeap===null ? 'Heap unavailable' : signed(delta.peakHeap/1048576)+' MiB heap'
+    const line=document.createElement('div')
+    line.className='delta'
+    line.textContent=`Δ ${signed(delta.fps)} fps · p95 ${signed(delta.p95Ms)} ms · worst ${signed(delta.worstMs)} ms · ${signed(delta.maxDraws,0)} draws · ${signed(delta.maxTriangles,0)} triangles · ${heap} · Pixels changed ${changed.map(n=>n.toFixed(2)+'%').join(' / ')}`
+    const gpu=delta.gpuMs
+    if (gpu) line.textContent+=` · Δ GPU ms: scene ${signed(gpu.scene,2)}, shadows ${signed(gpu.shadows,2)}, reflections ${signed(gpu.reflections,2)}, post ${signed(gpu.postprocess,2)}`
+    line.classList.toggle('warn',changed.some(n=>n>REVIEW_PERCENT))
+    displays.push({line,prints})
+    routes.push({route:run.route.name,delta,changed})
+  }
+  for (const [i,{line,prints}] of displays.entries()) {
+    rows[i].querySelector('summary')!.append(line)
+    rows[i].querySelector('.prints')!.replaceWith(prints)
+  }
+  report.comparison={baseline:file.name,routes}
 }
 
 function download(report:object) {
@@ -186,7 +275,7 @@ function download(report:object) {
   setTimeout(()=>URL.revokeObjectURL(link.href),1000)
 }
 
-export function openLab(engine:LiveClock,nav:Navigation,district:District,renderer:T.WebGPURenderer):void {
+export function openLab(engine:LiveClock,nav:Navigation,district:District,renderer:T.WebGPURenderer,quality:Quality,gpuAvailable:boolean):void {
   if (document.querySelector('#scenario-lab')) return
   if (document.pointerLockElement) document.exitPointerLock()
   const dialog = document.createElement('dialog')
@@ -205,6 +294,11 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
       <select aria-label="Fixed viewpoint"></select>
     </div>
     <p></p>
+    <fieldset hidden>
+      <label><input type="checkbox"> Quick sample · 3 warm-up + 10 timed frames</label>
+      <label>Baseline JSON <input type="file" accept=".json,application/json"></label>
+      <label><input type="checkbox" ${gpuAvailable ? '' : 'disabled'}> ${gpuAvailable ? 'Record GPU pass timings' : 'GPU timestamps unavailable'}</label>
+    </fieldset>
     <div class="line"><button class="run">Run scenario</button><button class="save" hidden>Download JSON + images</button></div>
     <progress aria-label="Completed comparisons" value="0" hidden></progress>
     <p role="status"></p>
@@ -216,6 +310,7 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
         <a download="seek.png"><img alt="Seek screenshot">Seek · PNG</a>
       </div>
       <div class="verdict"></div>
+      <p class="gpu"></p>
       <dl class="readings">
         <dt>Render rate</dt><dd></dd>
         <dt>Frame time · mean / p95</dt><dd></dd>
@@ -239,6 +334,36 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
   const progress = dialog.querySelector('progress')!
   const results = dialog.querySelector('section')!
   const table = dialog.querySelector<HTMLElement>('.benchmark')!
+  const options=dialog.querySelector('fieldset')!
+  const [quick,baseline,profileGpu]=options.querySelectorAll('input')
+  const gpu=results.querySelector('.gpu')!
+  let completed:BenchmarkReport|undefined
+  async function compareBaseline() {
+    if (!completed) return
+    const file=baseline.files?.[0]
+    if (completed.comparison) {
+      delete completed.comparison
+      table.querySelectorAll('details').forEach((row,i)=>{
+        row.querySelector('.delta')!.remove()
+        const [start,end]=completed!.runs[i].samples
+        row.querySelector('.prints')!.replaceChildren(printLink(start.png,'Start'),printLink(end.png,'Finish'))
+      })
+    }
+    status.classList.remove('warn')
+    if (!file) { status.textContent='Showing current run'; return }
+    run.disabled=save.disabled=route.disabled=options.disabled=true
+    status.textContent='Comparing baseline…'
+    try {
+      await showComparison(completed,file,table)
+      status.textContent=`Current minus ${file.name} · Pixel changes at start / finish (RGB difference above 16/255). Review changes over ${REVIEW_PERCENT}%.`
+    } catch (error) {
+      status.classList.add('warn')
+      status.textContent=`Not compared: ${error instanceof Error ? error.message : String(error)}`
+    } finally {
+      run.disabled=save.disabled=route.disabled=options.disabled=false
+    }
+  }
+  baseline.onchange=compareBaseline
   const verdict = dialog.querySelector<HTMLElement>('.verdict')!
   const [fps,time,counts,grid,heap,climate,ecology,terrain,world,light,effects,submit] = dialog.querySelectorAll('dd')
   let gridBytes = 0
@@ -258,8 +383,9 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
   if (fixed.includes(nav.view)) landmark.value = String(nav.view)
   function describe() {
     landmark.hidden = route.value==='views' || route.value==='benchmark'
+    options.hidden=route.value!=='benchmark'
     if (route.value==='benchmark') {
-      description.textContent='Repeatable flyovers on the loaded map. Import a city survey for an urban run. The camera and clock return after measurement.'
+      description.textContent='Flyovers, walk, train follow and underground where available. Default: 12 warm-up + 90 timed frames per route. Load a matching baseline before or after a run.'
       return
     }
     const history = route.value==='extremes' ? 'Blizzard, thaw, drought, rain, flood and gale on a fresh timeline.' : 'Uses a copy of your weather history from 2026.'
@@ -292,6 +418,7 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
     light.textContent=`${cost.lighting.toFixed(2)} / ${cost.landscape.toFixed(2)} ms`
     effects.textContent=`${cost.weather.toFixed(2)} / ${cost.fauna.toFixed(2)} / ${cost.water.toFixed(2)} ms`
     submit.textContent=`${cost.submit.toFixed(2)} ms`
+    gpu.textContent=gpuLabel(pair.seek.gpuMs)
   }
   review.onchange = showPair
   let running:AbortController|undefined
@@ -313,6 +440,9 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
     livePose=pose
     const canvas = renderer.domElement
     const routeName = route.value as Route | 'benchmark'
+    completed=undefined
+    save.onclick=null
+    options.disabled=true
     table.hidden=true
     table.replaceChildren()
     const views:View[] = routeName==='views'
@@ -326,11 +456,14 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
     progress.value = 0
     progress.hidden = false
     run.textContent = 'Stop'
+    let finishBenchmark:(()=>void)|undefined
     const report = {
       district:district.name,location:engine.state.location,route:routeName,views,
       backend:'isWebGPUBackend' in renderer.backend ? 'WebGPU' : 'WebGL',width:canvas.width,height:canvas.height,
       style:document.querySelector<HTMLSelectElement>('#style')!.value,
-      light:document.querySelector('#light [aria-pressed=true]')?.getAttribute('aria-label'),
+      light:document.querySelector('#light [aria-pressed=true]')?.getAttribute('aria-label') ?? null,
+      quality:{...quality},adaptive:document.querySelector<HTMLInputElement>('#adaptive')!.checked,
+      torch:document.querySelector('#torch')?.getAttribute('aria-pressed')==='true',
       timeline:engine.timeline,fog:engine.fog,rewildSince:engine.state.rewildSince,
       gridBytes,initialMemory:memory(renderer),pairs,status:'',generationMs:district.generationMs,
     }
@@ -339,20 +472,27 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
       await engine.whenSettled()
       signal.throwIfAborted()
       save.textContent=routeName==='benchmark' ? 'Download benchmark JSON' : 'Download JSON + images'
+      const buffer = document.createElement('canvas')
+      const scale = Math.min(1,480/Math.max(canvas.width,canvas.height))
+      buffer.width = Math.max(1,Math.round(canvas.width*scale))
+      buffer.height = Math.max(1,Math.round(canvas.height*scale))
+      const image = buffer.getContext('2d',{willReadFrequently:true})!
       if (routeName==='benchmark') {
-        const runs=await benchmark(engine.fork(),nav,district,renderer,signal,table,progress,status)
-        Object.assign(report,{runs})
+        const simulation=engine.fork()
+        const measurement:BenchmarkReport=Object.assign(report,{
+          size:district.size,hours:simulation.hours,timeline:simulation.timeline,fog:simulation.fog,rewildSince:simulation.state.rewildSince,
+          profileGpu:profileGpu.checked,
+          imageWidth:buffer.width,imageHeight:buffer.height,warmFrames:quick.checked ? 3 : 12,runFrames:quick.checked ? 10 : 90,runs:[],
+        })
+        finishBenchmark=nav.beginBenchmark()
+        await benchmark(simulation,nav,district,renderer,signal,table,progress,status,image,measurement)
+        completed=measurement
         return
       }
       const {playback,seek,stops} = trial(engine,routeName)
       report.timeline = playback.timeline
       report.fog = playback.fog
       progress.max = stops.length*views.length
-      const buffer = document.createElement('canvas')
-      const scale = Math.min(1,480/Math.max(canvas.width,canvas.height))
-      buffer.width = Math.round(canvas.width*scale)
-      buffer.height = Math.round(canvas.height*scale)
-      const image = buffer.getContext('2d',{willReadFrequently:true})!
       for (const hours of stops) {
         const year = 2026+Math.floor(hours/YEAR)
         const label = `${year} · day ${1+Math.floor(hours%YEAR/DAY)}`
@@ -382,17 +522,20 @@ export function openLab(engine:LiveClock,nav:Navigation,district:District,render
       stop.abort()
       // The preview may have flooded a valid walking position. Restore exact
       // coordinates; navigation samples the live terrain on the next frame.
-      nav.restore(pose,true)
+      finishBenchmark?.()
+      if (sample || finishBenchmark) nav.restore(pose,true)
       livePose=undefined
       layers=undefined
       nav.resize(innerWidth/innerHeight)
       sample = undefined
       running = undefined
       run.textContent = 'Run again'
-      route.disabled = landmark.disabled = save.hidden = false
+      route.disabled = landmark.disabled = options.disabled = false
+      save.hidden = routeName==='benchmark' && !completed
       report.status = status.textContent ?? ''
       save.onclick = ()=>download(report)
       if (closing) dialog.close()
+      else if (completed && baseline.files?.length) await compareBaseline()
     }
   }
   dialog.showModal()

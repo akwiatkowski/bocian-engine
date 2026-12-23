@@ -65,7 +65,8 @@ export function landscape(canvas:HTMLCanvasElement,district:District,initial:Wor
     layers?.mark('lighting')
     if (frame.changed) detail(camera,plan ? anchor : camera.position,plan ? range*0.55 : camera.position.y-anchor.y,displayed,quality)
     const below=nav.underground.active
-    vision(camera,walking,torch,sky.dark,nav.doors.indoors ? 1 : sky.lamplight,frame.animationStep,below ? nav.underground.scene : scene)
+    const indoors=!frame.preview && nav.doors.indoors
+    vision(camera,walking,torch,sky.dark,indoors ? 1 : sky.lamplight,frame.animationStep,below ? nav.underground.scene : scene)
     if (below) nav.underground.daylight=1-sky.night
     else nav.doors.illuminate(sky,displayed)
     layers?.mark('landscape')
@@ -78,7 +79,7 @@ export function landscape(canvas:HTMLCanvasElement,district:District,initial:Wor
     storm(displayed,hours,seconds,camera.position,anchor,sky.night,preview)
     animate(seconds,sky.night,displayed)
     layers?.mark('weather')
-    const outside=nav.mode==='walk' && !nav.doors.indoors
+    const outside=nav.mode==='walk' && (preview || !nav.doors.indoors)
     grass(camera,outside,seconds,displayed,quality)
     // In Iso the camera is 800 m away; use the subject for the wildlife range.
     const voices=animals(animationStep,displayed,nav.mode==='plan' ? anchor : camera.position,outside,outside && nav.sprinting)

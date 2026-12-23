@@ -5,6 +5,7 @@ import { deckHeight } from './seasons'
 import { Doors, obstacles } from './doors'
 import { LocalColliders } from './localColliders'
 import { Underground } from './underground'
+import { releaseResources } from './resources'
 
 const EYE = 1.68 // eye height in metres
 const RADIUS = 0.32 // pedestrian clearance, including shoulders
@@ -42,7 +43,9 @@ export class Navigation {
   private district: District
 
   readonly doors:Doors
-  readonly underground:Underground
+  private readonly liveLevel:Underground
+  private benchmarkLevel?:Underground
+  get underground() { return this.benchmarkLevel ?? this.liveLevel }
   private previewLook?:{yaw:number; tilt:number}
   sprinting=false
 
@@ -53,7 +56,7 @@ export class Navigation {
     const {walls,trunks} = district
     obstacles(this.physics,walls)
     this.doors=new Doors(scene,this.physics,district.entrances)
-    this.underground=new Underground(district,scene,this.target,RADIUS,()=>this.usePortal())
+    this.liveLevel=new Underground(district,scene,this.target,RADIUS,()=>this.usePortal())
     this.obstacles=new LocalColliders(this.physics,trunks)
     this.physics.step()
     this.visit(0)
@@ -149,8 +152,9 @@ export class Navigation {
         }
       }
     }
-    // A fully inundated map has no safe landing.
-    this.switchTo('orbit')
+    // A failed preview landing must not close the live player's room.
+    if (this.benchmarkLevel) this.mode='orbit'
+    else this.switchTo('orbit')
     this.target.set(x,this.height(x,z),z)
   }
 
@@ -218,8 +222,31 @@ export class Navigation {
     else this.target.set(pose.x,y,pose.z)
   }
 
+  // A saved surface pose cannot describe a turn or a step inside a room.
+  // Keep the occupied room intact while the benchmark enters its own passage.
+  beginBenchmark() {
+    const look=this.liveLevel.active ? {yaw:this.yaw,tilt:this.tilt} : undefined
+    const temporary=look ? new T.Scene() : undefined
+    this.benchmarkLevel=temporary
+      ? new Underground(this.district,temporary,this.target,RADIUS,()=>this.usePortal())
+      : this.liveLevel
+    return ()=>{
+      this.benchmarkLevel!.reset()
+      if (temporary) {
+        releaseResources(this.benchmarkLevel!.scene)
+        releaseResources(temporary)
+      }
+      this.benchmarkLevel=undefined
+      this.previewLook=look
+    }
+  }
+
+  walkForward(metres:number) {
+    this.pan(0,-1,metres)
+  }
+
   private suspendLevel() {
-    if (!this.underground.active) return
+    if (this.benchmarkLevel || !this.underground.active) return
     this.previewLook={yaw:this.yaw,tilt:this.tilt}
     this.underground.suspend()
   }
@@ -350,10 +377,12 @@ export class Navigation {
       this.target.set(x,this.height(x,z)+2,z) // frame the train at window height (m)
     }
     const speed = walking ? WALK : this.distance*0.55
-    this.sprinting=walking && (right!==0 || back!==0) && this.keys.has('ShiftLeft')
-    if (right || back) this.pan(right,back,speed*dt*(keys.has('ShiftLeft') ? 3 : 1)/Math.hypot(right,back))
-    if (keys.has('KeyQ')) this.yaw += dt
-    if (keys.has('KeyE')) this.yaw -= dt
+    this.sprinting=!preview && walking && (right!==0 || back!==0) && this.keys.has('ShiftLeft')
+    if (!preview) {
+      if (right || back) this.pan(right,back,speed*dt*(keys.has('ShiftLeft') ? 3 : 1)/Math.hypot(right,back))
+      if (keys.has('KeyQ')) this.yaw += dt
+      if (keys.has('KeyE')) this.yaw -= dt
+    }
     if (walking && !preview && !this.underground.active) {
       this.doors.update(dt,this.target,this.yaw)
       this.underground.locate(this.doors.indoors)

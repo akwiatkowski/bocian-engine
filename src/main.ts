@@ -122,7 +122,7 @@ async function show(district:District,survey:Blob) {
   const photo = photoMode({renderer,scene,survey,engine,nav,style:settings.style,postcard,
     lighting:()=>lightingMode,motion:()=>frame.motionSeconds,optics:recovery?.optics,redraw:()=>{dirty=true}})
   const notes = journal(district,nav,engine)
-  document.querySelector<HTMLButtonElement>('#lab')!.onclick = () => lab.openLab(engine,nav,district,renderer)
+  document.querySelector<HTMLButtonElement>('#lab')!.onclick = () => lab.openLab(engine,nav,district,renderer,quality,gpu.available)
   document.querySelector('h1')!.textContent = district.name
   document.title = `Bocian · ${district.name}`
   district.views.forEach((v,i) => {
@@ -175,7 +175,8 @@ async function show(district:District,survey:Blob) {
   resize()
   let since = performance.now(), count = 0, first = true
   const frame = new Frame(since,recovery?.motionSeconds ?? postcard?.motionSeconds ?? 0)
-  if (recovery || postcard) world.drive(0,engine.state)
+  // Fix the timetable origin so lab flyovers and live train tracking can share it.
+  world.drive(0,engine.state)
   const recover = recoveryHandler(sessionStorage,location.href,!!recovery,()=>{
     const saved=snapshot()
     if (lab.livePose) saved.pose=lab.livePose
@@ -217,7 +218,7 @@ async function show(district:District,survey:Blob) {
     const layers=shot && lab.layers
     layers?.begin()
     const paused=document.hidden || !!document.querySelector('dialog[open]')
-    frame.begin(now,paused,!!shot)
+    frame.begin(now,paused,!!shot,shot?.motionSeconds)
     const clock=shot?.simulation ?? engine
     const state=shot ? clock.state : engine.update(paused ? 0 : frame.elapsed)
     const costs=world.publish(state)
@@ -239,7 +240,7 @@ async function show(district:District,survey:Blob) {
     if (frame.shouldDraw(dirty,!stats.hidden)) {
       dirty=false
       layers?.mark('navigation')
-      const walking=nav.mode==='walk' && !shot
+      const walking=nav.mode==='walk' && (!shot || shot.motionSeconds!==undefined)
       const night=world.updateView(frame,camera,lightingMode,on,walking,layers)
       const below=nav.underground.active
       const hideTorch=!walking || (!below && !night && !on)

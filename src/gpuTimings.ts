@@ -2,6 +2,7 @@ import type { Camera, WebGPURenderer } from 'three/webgpu'
 
 // GPU milliseconds, not the wall time enclosing nested renderer.render calls.
 export type GpuFrame = { shadows:number; reflections:number; scene:number; postprocess:number }
+export type GpuStats = GpuFrame & {samples:number}
 type Pass = keyof GpuFrame
 
 // A capture owns its accumulator. Late reads from one route must never be
@@ -22,7 +23,7 @@ export class GpuSamples {
     })
   }
 
-  average() {
+  average():GpuStats|null {
     const n=this.count
     if (!n) return null
     return {samples:n,shadows:this.total.shadows/n,reflections:this.total.reflections/n,
