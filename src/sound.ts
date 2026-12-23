@@ -6,6 +6,7 @@ import { DAY } from './simulation/models'
 import { lightning } from './simulation/fronts'
 import type { Voice } from './wildlife'
 import { random } from './world'
+import { SpatialIndex } from './spatial'
 
 const TILE = 16 // metres, one representative source of each kind per tile
 const TAU = 2*Math.PI
@@ -64,7 +65,8 @@ function sources(district:District) {
   const grid = new Grid(ground.cols,ground.rows,ground.spacing)
   const height = grid.sample(ground.heights)
   const woods = new Map<number,T.Vector3>(), homes = new Map<number,T.Vector3>()
-  const churches = district.soundSites.bells.map(site=>new T.Vector3(...site))
+  const churches=new SpatialIndex<T.Vector3>(256)
+  for (const [x,y,z] of district.soundSites.bells) churches.add(x,z,new T.Vector3(x,y,z))
   const rivers = new Map<number,number>()
   function tile(x:number,z:number) {
     return Math.floor(x/TILE)*65536+Math.floor(z/TILE)
@@ -126,8 +128,13 @@ function sources(district:District) {
       river.set(x,surface[i],z)
       nearby.flowing = true
     }
-    nearby.trees.sort((a,b)=>a.distanceToSquared(eye)-b.distanceToSquared(eye))
-    nearby.homes.sort((a,b)=>a.distanceToSquared(eye)-b.distanceToSquared(eye))
+    // Only the first channel needs the nearest source. Other houses are
+    // sampled uniformly for dog barks, so no complete sort is required.
+    for (const sites of [nearby.trees,nearby.homes]) {
+      let best=0
+      for (let i=1;i<sites.length;i++) if (sites[i].distanceToSquared(eye)<sites[best].distanceToSquared(eye)) best=i
+      if (best) [sites[0],sites[best]]=[sites[best],sites[0]]
+    }
     return nearby
   }
   return {around,churches}
@@ -363,10 +370,10 @@ function mixer(context:AudioContext,district:District):Mixer {
     if (crossed && hour%DAY>=6 && hour%DAY<=21 && now>=nextBell) {
       let closest:T.Vector3|undefined
       let distance = 580**2
-      for (const tower of churches) {
+      churches.within(eye.x,eye.z,580,tower=>{
         const d = tower.distanceToSquared(eye)
         if (d<distance) { closest=tower; distance=d }
-      }
+      })
       if (closest) play(samples.bell,closest,105,1)
       nextBell = now+14
     }

@@ -1,6 +1,7 @@
 import { Wall } from './architecture/facade'
 import type { Batch, Vec } from './batch'
 import { Grid } from './land/grid'
+import { SpatialIndex } from './spatial'
 import { busStop, drain, hydrant, transformer, wayside } from './roadside'
 import { clipped, powerLine, powerPath } from './survey'
 import { Zone, type Land } from './terrain'
@@ -42,13 +43,18 @@ export function center(ring: Ring): Point {
 
 export function buildSettlement(world: World, land: Land, b: Batch) {
   const poles: Vec[] = [], lights: Vec[] = [], walls: Ring[] = []
+  const lampSites=new SpatialIndex<Vec>(lampSpacing)
   const limit = world.sizeMeters/2
   const valid = (x: number, z: number) => Math.abs(x) < limit && Math.abs(z) < limit
   function lamp(x: number, z: number) {
-    if (!valid(x, z) || poles.some(p => (p[0]-x)**2 + (p[2]-z)**2 < 12**2)) return
+    if (!valid(x,z)) return
+    let duplicate=false
+    lampSites.within(x,z,12,(_,distance)=>{ if (distance<12**2) duplicate=true })
+    if (duplicate) return
     const y = land.height(x,z)
     const point: Vec = [x,y+4,z]
     poles.push(point)
+    lampSites.add(x,z,point)
     b.level = 1
     b.box(x,y+2,z,0.12,4,0.12,iron)
     b.box(x,y+0.38,z,0.25,0.85,0.25,iron)
@@ -82,6 +88,8 @@ export function buildSettlement(world: World, land: Land, b: Batch) {
   // is not evidence of fencing: keep open fields and large common land open.
   const seen = new Set<string>(), edges = new Set<string>()
   const homes = world.buildings.map(h => center(h.footprint))
+  const sites=new SpatialIndex<number>(48) // one short residential block in metres
+  homes.forEach(([x,z],i)=>sites.add(x,z,i))
   for (const {footprint: ring} of world.plots ?? []) {
     if (ring.length < 3) continue
     const [cx,cz] = center(ring)
@@ -95,8 +103,14 @@ export function buildSettlement(world: World, land: Land, b: Batch) {
     }
     // Residential lot range: roughly 10×10 m up to a deep 30×80 m farmstead.
     if (perimeter < 40 || perimeter > 220) continue
-    const home = homes.find(([x,z]) => Math.abs(x-cx) < perimeter/2 && Math.abs(z-cz) < perimeter/2 && inside(x,z,ring))
-    if (!home) continue
+    // Keep survey order when several outbuildings share a plot.
+    let first=homes.length
+    const radius=perimeter/2
+    sites.box(cx-radius,cz-radius,cx+radius,cz+radius,i=>{
+      if (i<first && inside(...homes[i],ring)) first=i
+    })
+    if (first===homes.length) continue
+    const home=homes[first]
     const rng = random(Math.round(cx*1000 + cz*7919))
     const color = fencing[Math.floor(rng()*fencing.length)]
     const hedge = rng() < 0.35

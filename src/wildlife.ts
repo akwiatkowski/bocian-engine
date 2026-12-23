@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { SpatialIndex } from './spatial'
 import type { District } from './generate'
 import { clamp, Grid, Zone } from './land/grid'
 import type { WorldState } from './simulation/contracts'
@@ -107,6 +108,7 @@ function populate(district:District,land:Habitat) {
   let seed=district.size^district.trunks.length^district.walls.length
   for (const letter of district.name) seed=Math.imul(seed,31)+letter.charCodeAt(0)
   const rng=random(seed), animals:Animal[]=[]
+  const territories=new SpatialIndex<Animal>(32) // minimum separation of family centres, metres
   function group(kind:Kind,x:number,z:number,heading:number) {
     const count=kind==='duck' ? 3 : kind==='roe' || kind==='boar' || kind==='crane' ? 2 : 1
     const migrant=kind==='stork' || kind==='crane'
@@ -127,6 +129,7 @@ function populate(district:District,land:Habitat) {
         rest:8+phase*14}
       leader ??= animal
       animals.push(animal)
+      territories.add(u,v,animal)
     }
   }
 
@@ -182,7 +185,10 @@ function populate(district:District,land:Habitat) {
       if (score<=best || !land.clear(kind,x,z,true)) continue
       best=score; px=x; pz=z; choice=kind
     }
-    if (best>=0 && !animals.some(a=>(a.x-px)**2+(a.z-pz)**2<32**2)) group(choice,px,pz,rng()*TAU)
+    if (best<0) continue
+    let claimed=false
+    territories.within(px,pz,32,(_,d)=>{ if (d<32**2) claimed=true })
+    if (!claimed) group(choice,px,pz,rng()*TAU)
   }
   return animals
 }

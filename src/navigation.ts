@@ -3,6 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import type { District } from './generate'
 import { deckHeight } from './seasons'
 import { Doors, obstacles } from './doors'
+import { LocalColliders } from './localColliders'
 
 const EYE = 1.68 // eye height in metres
 const RADIUS = 0.32 // pedestrian clearance, including shoulders
@@ -27,6 +28,7 @@ export class Navigation {
   private parallel = new T.OrthographicCamera(-1,1,1,-1,0.1,2200)
   private keys = new Set<string>()
   private physics = new RAPIER.World({x:0,y:0,z:0})
+  private readonly obstacles:LocalColliders
   private controller = this.physics.createCharacterController(0.025)
   private walker = this.physics.createCollider(RAPIER.ColliderDesc.cylinder(0.8,RADIUS))
   private yaw = 0
@@ -48,9 +50,7 @@ export class Navigation {
     const {walls,trunks} = district
     obstacles(this.physics,walls)
     this.doors=new Doors(scene,this.physics,district.entrances)
-    for (let i=0; i<trunks.length; i+=3) {
-      this.physics.createCollider(RAPIER.ColliderDesc.cylinder(2,trunks[i+2]).setTranslation(trunks[i],0,trunks[i+1]))
-    }
+    this.obstacles=new LocalColliders(this.physics,trunks)
     this.physics.step()
     this.visit(0)
     window.addEventListener('keydown', e => {
@@ -136,6 +136,7 @@ export class Navigation {
           }
           const height = this.elevation(point.x,point.z,true)
           if (height===-Infinity) continue
+          this.obstacles.focus(point.x,point.z)
           if (this.physics.intersectionWithShape(point,rotation,this.walker.shape,undefined,undefined,this.walker)) continue
           this.target.set(point.x,height,point.z)
           this.walker.setTranslation(point)
@@ -236,6 +237,7 @@ export class Navigation {
     let x = (right*cos + back*sin)*scale, z = (back*cos - right*sin)*scale
     const p = this.target
     if (this.mode === 'walk') {
+      this.obstacles.focus(p.x,p.z)
       this.controller.computeColliderMovement(this.walker,{x,y:0,z})
       const move = this.controller.computedMovement()
       x = move.x; z = move.z

@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { equatorialFrame, skyDome, sunlightThroughAir } from './sky'
 import type { Vec } from './batch'
+import { SpatialIndex } from './spatial'
 import { powerOut } from './infrastructure'
 import { astronomy } from './simulation/astronomy'
 import { cell, type WorldState } from './simulation/contracts'
@@ -45,6 +46,8 @@ export function lighting(scene: T.Scene, lamps: Vec[]) {
   for (const point of points) scene.add(point)
   const oldEye = new T.Vector3(Infinity,0,Infinity)
   const nearest = new Float64Array(points.length)
+  const fixtures=new SpatialIndex<Vec>(64)
+  for (const lamp of lamps) fixtures.add(lamp[0],lamp[2],lamp)
   let active = 0
   let previous = -1, revision = -1, reach = -1, previousHour = -1, previousCell = -1
   const tint = new T.Color(), weatherTint = new T.Color()
@@ -147,15 +150,16 @@ export function lighting(scene: T.Scene, lamps: Vec[]) {
     // Keep at most four live sources. Reassign them even at a stationary
     // camera when a circuit trips or comes back on under a moving front.
     if (weatherChanged) oldEye.x = Infinity
-    if (skyLight.night && points.length && eye.distanceToSquared(oldEye)>4) {
-      oldEye.copy(eye)
+    if (skyLight.night && points.length && center.distanceToSquared(oldEye)>4) {
+      oldEye.copy(center)
       nearest.fill(Infinity)
       active = 0
-      for (const lamp of lamps) {
+      // Search around the subject, not the orthographic camera 800 m away.
+      // Keep at most four sources; distant streets retain their baked pools.
+      fixtures.within(center.x,center.z,128,(lamp,d)=>{
         const [x,,z] = lamp
-        const d = (x-eye.x)**2+(z-eye.z)**2
         let i = points.length-1
-        if (d>=nearest[i] || powerOut(state,x,z)) continue
+        if (d>=nearest[i] || powerOut(state,x,z)) return
         while (i>0 && d<nearest[i-1]) {
           nearest[i] = nearest[i-1]
           points[i].position.copy(points[i-1].position)
@@ -164,7 +168,7 @@ export function lighting(scene: T.Scene, lamps: Vec[]) {
         nearest[i] = d
         points[i].position.fromArray(lamp)
         if (active<points.length) active++
-      }
+      })
     }
     for (let i=0;i<points.length;i++) points[i].intensity = i<active ? skyLight.night*66 : 0
     return skyLight
