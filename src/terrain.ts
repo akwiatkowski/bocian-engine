@@ -2,6 +2,7 @@ import type { Batch, Vec } from './batch'
 import { random, type Height, type Point, type World } from './world'
 import { Grid, Zone, clamp } from './land/grid'
 import { buildTransport } from './land/transport'
+import { frozenWater, iceSheet, seasonalGround } from './seasons'
 
 export { Zone }
 export interface Deck {
@@ -13,6 +14,7 @@ export interface Deck {
 export interface Land {
   height: Height
   heights: Float32Array
+  ice?: Uint8Array
   zone: (x: number, z: number) => number
   reservePath: (a: Point, b: Point, radius: number) => void
   reserveBuilding: (a: Point, b: Point, radius: number) => void
@@ -40,6 +42,7 @@ export function buildTerrain(world: World, b: Batch): Land {
   const valley = grade.slice()
   smooth(grid, valley, scratch, 15)
   const { shore, level } = mapWater(world, grid, grade, valley)
+  const ice = b.season==='winter' ? frozenWater(world,grid,shore) : undefined
   const {zone, reservePath, reserveBuilding} = mapZones(world, grid, grid.sample(shore))
   const corridor = scratch.fill(0)
   for (const { path, width } of world.roads) {
@@ -102,6 +105,13 @@ export function buildTerrain(world: World, b: Batch): Land {
       colors[i] = soil ? mix(base, mix(PALETTE.bank[0], PALETTE.bank[1], patch), soil) : base
       // Bake soft contact at foundations into the ground, independent of sun
       // direction and the limited range of the moving shadow camera.
+      if (b.season!=='summer' && d>0) {
+        const cover = seasonalGround(b,zone,x,z,flags,clamp(tone))
+        const rise = cover.depth * clamp(d/2) * (1-route)
+        colors[i] = mix(colors[i],cover.color,cover.weight)
+        ground[i] += rise
+        heights[i] += rise
+      }
       const adjacent = zone(x-2,z) | zone(x+2,z) | zone(x,z-2) | zone(x,z+2)
       if ((flags | adjacent) & Zone.Building) {
         colors[i] = mix(colors[i],0x342e21,flags & Zone.Building ? 0.46 : 0.17)
@@ -111,13 +121,17 @@ export function buildTerrain(world: World, b: Batch): Land {
   b.level = 0
   b.ground(ground, colors, cols, rows, resolution)
   drawWater(b, grid, shore, level)
+  if (ice) {
+    iceSheet(b,grid,level,ice)
+    for (let i=0; i<ice.length; i++) if (ice[i]) heights[i] = Math.max(heights[i],level[i]+0.052)
+  }
   buildTransport(world, b, grid, grid.sample(grade), grid.sample(shore), zone, heights)
   const decks: Deck[] = []
   function deck(start: Point, end: Point, halfWidth: number, y: number) {
     decks.push({start,end,halfWidth,y})
     reservePath(start,end,halfWidth)
   }
-  return { height:grid.sample(heights), heights, zone, reservePath, reserveBuilding, decks, deck }
+  return { height:grid.sample(heights), heights, ice, zone, reservePath, reserveBuilding, decks, deck }
 }
 
 function mapZones(world: World, terrain: Grid, bankDistance: Height) {

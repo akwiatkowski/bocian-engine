@@ -16,7 +16,10 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
     const { width, path, highway, surface } = road
     const half = width / 2
     const paved = surface === 'asphalt' || surface === 'concrete' || surface === 'paving_stones'
-    const color = paved ? (surface === 'asphalt' ? PAVING.asphalt : PAVING.concrete)
+    const snow = b.season === 'winter'
+    const cleared = paved && (width >= 5 || highway === 'residential')
+    const color = snow ? (cleared ? 0x9ca5aa : 0xe0e7eb)
+      : paved ? (surface === 'asphalt' ? PAVING.asphalt : PAVING.concrete)
       : surface === 'gravel' ? PAVING.gravel : PAVING.soil
     const major = paved && width >= 6
     const track = highway === 'track' || (!paved && width >= 2.4)
@@ -32,7 +35,20 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
         else b.quad(middleA, middleC, edgeC, edgeA, color)
         const outside = side * (half + (paved ? 0.27 : 0.42))
         if (!bridge) b.quad(edgeA, edgeC, c.point(outside, -0.035), a.point(outside, -0.035), PAVING.verge)
-        if (major) {
+        if (snow && !bridge) {
+          // The plough pushes the snow to either side. Leave gaps at junctions.
+          const verge = side*(half+0.58)
+          if (cleared && !(zone(a.x+a.nx*verge*1.6,a.z+a.nz*verge*1.6) & (Zone.Road | Zone.Rail))) {
+            const point = a.point(verge,0.07)
+            const rise = 0.25+0.1*Math.sin(a.distance/4)
+            b.blob(...point,1.58,rise,0.62,0xe5edf6,Math.atan2(a.nx,a.nz))
+          }
+          b.level=1
+          const rut = side*Math.min(0.78,half*0.52)
+          b.quad(a.point(rut-0.18,top+0.04),c.point(rut-0.18,top+0.04),
+            c.point(rut+0.18,top+0.04),a.point(rut+0.18,top+0.04),cleared ? 0x7d848a : 0xb7c5d2)
+          b.level=0
+        } else if (major) {
           const paint = (half - 0.22) * side
           b.beam(a.point(paint, top + 0.018), c.point(paint, top + 0.018), 0.105, 0.018, PAVING.paint)
         } else if (kerb && !bridge && !(zone(a.x + a.nx * side * (half + 1.6), a.z + a.nz * side * (half + 1.6)) & (Zone.Rail | Zone.Road))) {

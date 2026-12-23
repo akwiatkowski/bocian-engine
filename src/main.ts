@@ -6,6 +6,7 @@ import { scenery } from './scenery'
 import { lighting } from './light'
 import { atmosphere, lens } from './air'
 import { options } from './options'
+import { panorama } from './panorama'
 
 const canvas = document.querySelector('canvas')!
 const main = document.querySelector('main')!
@@ -62,6 +63,12 @@ function show(district: District) {
     dirty = true
   }
   nav = new Navigation(canvas,district)
+  const pose = sessionStorage.getItem('bocian-pose')
+  if (pose) {
+    sessionStorage.removeItem('bocian-pose')
+    nav.restore(JSON.parse(pose))
+  }
+  panorama(nav,settings.season,settings.style,()=>time,()=>settings.wet)
   document.querySelector('h1')!.textContent = district.name
   document.title = `Bocian · ${district.name}`
   district.views.forEach((v,i) => {
@@ -70,7 +77,7 @@ function show(district: District) {
     button.onclick = () => { nav.visit(i); select(places.children,i) }
     places.appendChild(button)
   })
-  select(places.children,0)
+  select(places.children,nav.view)
   modes.forEach((button,i) => button.onclick = () => {
     nav.switchTo(button.dataset.mode as Mode)
     select(modes,i)
@@ -78,11 +85,13 @@ function show(district: District) {
     document.querySelector<HTMLElement>('#out')!.hidden = nav.mode === 'walk'
   })
   lights.forEach((button,i) => button.onclick = () => { time=i; select(lights,i) })
+  for (const button of modes) if (button.dataset.mode===nav.mode) button.click()
+  lights[Number(new URLSearchParams(location.search).get('light'))]?.click()
   document.querySelector<HTMLElement>('#in')!.onclick = () => nav.zoom(0.75)
   document.querySelector<HTMLElement>('#out')!.onclick = () => nav.zoom(1/0.75)
   document.querySelector<HTMLElement>('#help')!.onclick = () => help.showModal()
   window.addEventListener('keydown', e => {
-    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || help.open) return
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || help.open || e.target instanceof HTMLSelectElement) return
     switch (e.code) {
       case 'KeyR': weather.click(); break
       case 'KeyO': modes[0].click(); break

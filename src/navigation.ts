@@ -8,6 +8,16 @@ const WALK = 2.2 // m/s, brisk exploration pace
 const FOV = 46 // narrower than walking, to emphasize the model-like aerial perspective
 const MIN_RANGE = 12, MAX_RANGE = 520 // metres to orbit target
 export type Mode = 'orbit' | 'plan' | 'walk'
+interface Pose {
+  mode: Mode
+  landmark: string
+  x: number
+  z: number
+  yaw: number
+  tilt: number
+  distance: number
+  moved: boolean
+}
 
 export class Navigation {
   readonly target = new T.Vector3()
@@ -47,6 +57,7 @@ export class Navigation {
     this.physics.step()
     this.visit(0)
     window.addEventListener('keydown', e => {
+      if (e.target instanceof HTMLSelectElement || document.querySelector('dialog[open]')) return
       if (!e.metaKey && !e.ctrlKey && !e.altKey) this.keys.add(e.code)
     })
     window.addEventListener('keyup', e => this.keys.delete(e.code))
@@ -113,6 +124,23 @@ export class Navigation {
       }
     }
     throw new Error('No walkable ground found')
+  }
+
+  pose():Pose {
+    return {mode:this.mode,landmark:this.district.views[this.view].name,
+      x:this.target.x,z:this.target.z,yaw:this.yaw,tilt:this.tilt,distance:this.distance,moved:this.moved}
+  }
+
+  restore(pose:Pose) {
+    this.mode = pose.mode
+    this.view = Math.max(0,this.district.views.findIndex(v=>v.name===pose.landmark))
+    this.moved = pose.moved
+    this.distance = pose.distance
+    this.yaw = pose.yaw
+    this.tilt = pose.tilt
+    const {x,z}=pose
+    if (pose.mode==='walk') this.land(x,z)
+    else this.target.set(x,this.height(x,z),z)
   }
 
   visit(index:number) {

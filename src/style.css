@@ -27,6 +27,10 @@ svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width:
 #light button:first-child[aria-pressed=true] { background: #ffcd78; }
 #wet { pointer-events: auto; margin: 0 8px 0 auto; width: 48px; height: 48px; flex-shrink: 0; }
 #wet[aria-pressed=true] { background: #b7dce0; }
+#panorama { position: absolute; top: 84px; right: 30px; pointer-events: auto; }
+#panorama select { height: 33px; border: 0; border-radius: 20px; font: 550 13px system-ui; padding: 0 9px; background: transparent; color: inherit; cursor: pointer; color-scheme: dark; }
+#panorama select:hover { background: #ffffff21; }
+#panorama option { color: #fffbed; background: #142a29; }
 #dock { position: absolute; bottom: 38px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
 #tools { position: absolute; bottom: 38px; right: 30px; flex-direction: column; }
 #help { font: bold 19px Georgia,serif; }
@@ -48,6 +52,8 @@ label { display: grid; gap: 10px; margin-top: 24px; }
   #tools { right: 14px; bottom: 134px; }
   #light button,aside button { width: 31px; height: 31px; }
   #wet { width: 41px; height: 41px; }
+  #panorama { top: 75px; right: 14px; }
+  #panorama select { font-size: 12px; }
   #places { max-width: 96vw; overflow-x: auto; }
   #places button { font-size: 11px; padding: 0 8px; }
   #title { min-width: 0; }

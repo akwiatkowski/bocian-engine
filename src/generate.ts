@@ -133,7 +133,7 @@ export function generate(world: World, season: Season, style: Style) {
   const landing = new Uint8Array(cols * rows)
   for (let j=0; j<rows; j++) for (let i=0; i<cols; i++) {
     const zone = land.zone((i-(cols-1)/2)*resolution,(j-(rows-1)/2)*resolution)
-    if (zone & Zone.Water && !(zone & Zone.Road)) landing[j*cols+i] = 2
+    if (zone & Zone.Water && !(zone & Zone.Road) && !land.ice?.[j*cols+i]) landing[j*cols+i] = 2
     else if (!(zone & Zone.Building)) landing[j*cols+i] = 1
   }
   return { ...b.finish(), lights, walls, landing, decks:land.decks, backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
