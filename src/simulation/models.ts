@@ -10,7 +10,7 @@ export interface Models {
   hydrology(memory:Memory, runoffMm:number): void
   vegetation: PlantModel
   local(grid:Environment, weather:Weather, memory:Memory): void
-  drainage(source:Geography, grid:Environment): (grid:Environment, weather:Weather, memory:Memory)=>void
+  drainage(source:Geography, grid:Environment): (grid:Environment, weather:Weather, memory:Memory, hours?:number)=>void
   succession(source:Geography, grid:Environment): (grid:Environment, hours:number, rewildSince:number|null)=>void
 }
 

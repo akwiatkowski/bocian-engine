@@ -1,4 +1,5 @@
 import type { World } from '../world'
+import type { BeaverDam } from './beaverDams'
 import type { Horizons } from './shade'
 
 // Simulation boundary. Distances are metres, time is in simulated hours since
@@ -49,6 +50,7 @@ export interface Environment {
   rows: number
   spacing: number
   // Static site descriptors, sampled at the simulation resolution.
+  beaverDams?: readonly BeaverDam[]
   retention: Float32Array
   exposure: Float32Array
   shelter: Float32Array

@@ -209,7 +209,7 @@ export class Simulation {
     if (this.memory.snow>0) this.drift()
     const drainageStart=performance.now()
     this.costs.fronts=lightStart-start+drainageStart-lightEnd
-    this.drain(this.grid,weather,this.memory)
+    this.drain(this.grid,weather,this.memory,this.hour)
     const growthStart=performance.now()
     this.costs.drainage=growthStart-drainageStart
     this.grow(this.grid,this.hour,this.abandonment)

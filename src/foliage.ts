@@ -10,6 +10,7 @@ import { attributes, regrowth, type CrownTile } from './regrowth'
 import { YEAR } from './simulation/models'
 import { CLOSURE, DEADWOOD, type Forest, forestGrowth, REPLACEMENT, SENESCENCE, SNAG, treeSeed } from './simulation/succession'
 import { forestGaps } from './forestGaps'
+import { drownedRoots } from './simulation/beaverDams'
 import { Grid } from './land/grid'
 import { cell, type Species, type WorldState } from './simulation/contracts'
 
@@ -53,6 +54,8 @@ function plantMaterials(forest:Forest) {
   const growth=new Uint8ClampedArray(WIDTH*8)
   const calendar=new T.DataTexture(new Uint8Array(growth.buffer),WIDTH,2)
   const local=new T.DataTexture(), site=new T.DataTexture()
+  const floodLine=new T.DataTexture(null,1,1,T.RedFormat,T.FloatType)
+  let rootLevels:Float32Array
   site.type=T.HalfFloatType
   const gridScale=uniform(new T.Vector2())
   const windScale=uniform(0), damage=uniform(0), years=uniform(0), abandoned=uniform(0)
@@ -80,6 +83,14 @@ function plantMaterials(forest:Forest) {
       local.image={data:new Uint8Array(grid.cols*grid.rows*4),width:grid.cols,height:grid.rows}
       site.image={data:new Uint16Array(grid.cols*grid.rows*4),width:grid.cols,height:grid.rows}
       gridScale.value.set(1/(grid.cols*grid.spacing),1/(grid.rows*grid.spacing))
+    }
+    if (!rootLevels || grid.beaverDams?.length) {
+      if (!rootLevels) {
+        rootLevels=new Float32Array(grid.cols*grid.rows)
+        floodLine.image={data:rootLevels,width:grid.cols,height:grid.rows}
+      }
+      drownedRoots(state,rootLevels)
+      floodLine.needsUpdate=true
     }
     const cells=local.image.data, spatial=site.image.data
     const half=T.DataUtils.toHalfFloat
@@ -143,7 +154,10 @@ function plantMaterials(forest:Forest) {
     const elapsed=mix(years,abandoned.sub(curve.y.mul(CLOSURE)).max(0),recruit).mul(step(1,cycle.y))
     const total=elapsed.add(cycle.x), death=cycle.y.max(SENESCENCE)
     const period=death.add(DEADWOOD), year=total.mod(period)
-    const foliage=death.sub(year).div(SENESCENCE).clamp()
+    // Root height and the persistent pond contour share the survey datum.
+    // Fade over the first 18 cm of submersion; dead stems remain standing.
+    const submerged=texture(floodLine,uv,0).r.sub(pivot.y)
+    const foliage=death.sub(year).div(SENESCENCE).clamp().mul(float(1).sub(smoothstep(0,0.18,submerged)))
     const fertility=year.sub(5).div(5).clamp().mul(foliage)
     const sizes=texture(rings,cycle.zw,0)
     const standing=mix(sizes.r,sizes.g,years.fract()).mul(float(1).sub(step(death.add(SNAG),year)))

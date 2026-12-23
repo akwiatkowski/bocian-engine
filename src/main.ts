@@ -13,6 +13,7 @@ import { life } from './life'
 import { exploration } from './explore'
 import { wildlife } from './wildlife'
 import { smallFauna } from './smallFauna'
+import { beavers } from './beavers'
 import { waterMotion } from './waterMotion'
 import { journal,readJournal,writeJournal,validateJournal } from './journal'
 import { experimentPanel,experimentScene,experimentClock,restored } from './experiment'
@@ -106,6 +107,15 @@ async function show(district:District,survey:Blob) {
   const air = atmosphere(scene,district)
   const lenses = new Map<T.Camera,T.PostProcessing>()
   weather.onclick = () => engine.setScenario(engine.state.scenario==='rain' ? 'natural' : 'rain')
+  const colony = beavers(scene,district)
+  const dam = engine.state.environment.beaverDams?.[0]
+  if (dam) {
+    // Look across the channel from the downstream bank, even before construction.
+    const {x,z,dx,dz,width} = dam
+    const bank=width/2+5 // metres beyond the water's edge
+    district.views.push({name:'Beaver bend',target:[x,z],feet:[x+dz*bank,z-dx*bank],
+      yaw:Math.atan2(dz,-dx)+0.4,distance:22})
+  }
   const drive = railTraffic(scene,district)
   nav = new Navigation(canvas,district,scene)
   const explore = exploration(nav,district)
@@ -262,6 +272,7 @@ async function show(district:District,survey:Blob) {
       // Orthographic zoom changes the frustum, not its 800 m camera offset.
       const voices=animals(elapsedDraw,state,plan ? anchor : camera.position,outside,outside && nav.sprinting)
       fauna(state,clock.hours,motionSeconds,camera.position)
+      colony(state,motionSeconds,camera.position)
       layers?.mark('fauna')
       water(state,motionSeconds,camera.position,voices)
       layers?.mark('water')
