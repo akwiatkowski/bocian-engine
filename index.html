@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bocian · Landscape Explorer</title>
+  <link rel="icon" href="./stork.svg">
+  <link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+  <canvas aria-label="3D landscape. Drag to look around. WASD to move."></canvas>
+  <div id="loading" role="status"><img src="./stork.svg" alt=""><strong>Bocian</strong><span>Growing the landscape…</span></div>
+  <main hidden>
+    <header>
+      <div id="title"><img src="./stork.svg" alt=""><div><small>BOCIAN</small><h1></h1></div></div>
+      <nav class="panel" id="light" aria-label="Lighting">
+        <button aria-label="Day" title="Day · 1" aria-pressed="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <button aria-label="Dusk" title="Dusk · 2"><svg viewBox="0 0 24 24"><path d="M2 16h20M6 20h12M7 16a5 5 0 0 1 10 0M12 4v3M4 8l2 2m14-2-2 2"/></svg></button>
+        <button aria-label="Night" title="Night · 3"><svg viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z"/><path d="M17 3v6m-3-3h6"/></svg></button>
+      </nav>
+    </header>
+    <div id="dock">
+      <nav id="places" class="panel" aria-label="Landmarks"></nav>
+      <nav id="modes" class="panel" aria-label="Camera">
+        <button data-mode="orbit" aria-pressed="true" title="Orbit · O"><svg viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zM3 14l9 5 9-5"/></svg>Orbit</button>
+        <button data-mode="plan" title="Orthographic · I"><svg viewBox="0 0 24 24"><path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10"/></svg>Iso</button>
+        <button data-mode="walk" title="Walk · F"><svg viewBox="0 0 24 24"><circle cx="13.5" cy="4" r="1.7"/><path d="m5 21 5-6 2-8-5 3-1 3m6-6 4 5 4 1m-9 1 5 3 1 5"/></svg>Walk</button>
+      </nav>
+    </div>
+    <aside id="tools" class="panel">
+      <button id="in" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+      <button id="out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button id="help" title="Controls · ?" aria-label="Controls">?</button>
+    </aside>
+    <output id="stats" hidden></output>
+    <footer><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · SRTM · GUGiK</footer>
+  </main>
+  <dialog><form method="dialog"><button aria-label="Close">×</button></form><h2>Explore the landscape</h2>
+    <dl><dt>Move / run</dt><dd>W A S D · Shift</dd><dt>Look around</dt><dd>Drag · Q / E</dd><dt>Pan overhead</dt><dd>Right drag</dd><dt>Zoom</dt><dd>Scroll</dd><dt>Orbit / Iso / Walk</dt><dd>O / I / F</dd><dt>Lock mouse on foot</dt><dd>Double click</dd><dt>Release mouse</dt><dd>Esc</dd><dt>Day / Dusk / Night</dt><dd>1 / 2 / 3</dd><dt>Frame rate</dt><dd>P</dd><dt>Hide controls</dt><dd>H</dd></dl>
+    <label>Open another render3d scene<input type="file" accept=".json,.gz"></label>
+  </dialog>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

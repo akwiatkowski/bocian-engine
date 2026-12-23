@@ -1,0 +1,137 @@
+import { Batch, type Ground, type Tile, type Vec } from './batch'
+import { buildBuildings } from './buildings'
+import { buildNature } from './nature'
+import { buildSettlement, center, nearestRoad } from './settlement'
+import { buildTerrain, type Land, Zone } from './terrain'
+import type { Point, World } from './world'
+
+// Viewpoints are derived from the scene. The demo has no list of town-specific coordinates.
+interface View {
+  name: string
+  target: Point
+  feet: Point
+  yaw: number
+  distance: number
+}
+
+function viewpoints(world: World, land: Land) {
+  const views: View[] = []
+  const limit = world.sizeMeters/2
+  const blocked = Zone.Building | Zone.Water | Zone.Rail
+  const dry = (x: number,z: number) => Math.abs(x) < limit-2 && Math.abs(z) < limit-2 && !(land.zone(x,z) & blocked)
+  const landmark = world.buildings.filter(h => h.kind === 'church').map(h => center(h.footprint))
+    .filter(([x,z]) => Math.max(Math.abs(x),Math.abs(z)) < limit*0.8)
+    .sort(([x,z],[a,b]) => x*x + z*z - a*a - b*b)[0]
+  const [x,z] = landmark ?? [0,0]
+  const streets = world.roads.filter(road => road.name && road.surface === 'asphalt')
+  const street = nearestRoad(streets.length ? streets : world.roads,x,z)
+  const [sx,sz] = street.at
+  const target: Point = landmark ? [(x+sx)/2,(z+sz)/2] : [sx,sz]
+  const yaw = landmark ? Math.atan2(sx-x,sz-z) - Math.PI/4 : Math.PI/4
+  views.push({ name:'Village', target, feet:street.at, yaw, distance:69 })
+
+  // Search for an open bank facing a long stretch of water, and a trail under trees.
+  let lake: View | undefined, river: View | undefined, trail: View | undefined
+  let bestBank = 0, bestRiver = 0, bestTrail = 0
+  const step = 6 // m, coarse scouting only; refine the final point below
+  for (let x = -limit+step; x < limit; x += step) {
+    for (let z = -limit+step; z < limit; z += step) {
+      const zone = land.zone(x,z)
+      if (!(zone & (Zone.Road | Zone.Shore)) || !dry(x,z)) continue
+      const centrality = 1 - Math.hypot(x,z)/(2*limit)
+      if (zone & Zone.Road) {
+        let count = 0
+        for (const radius of [10,25,42]) for (let i=0; i<8; i++) {
+          const flags = land.zone(x+Math.cos(i*Math.PI/4)*radius,z+Math.sin(i*Math.PI/4)*radius)
+          if (flags & Zone.Forest) count++
+          if (flags & (Zone.Rail | Zone.Building)) count -= 2
+        }
+        if (count > 4 && count+centrality > bestTrail) {
+          const {at:[px,pz], angle} = nearestRoad(world.roads,x,z)
+          if (!dry(px,pz)) continue
+          bestTrail = count+centrality
+          trail = { name:'Forest', target:[px,pz], feet:[px,pz], yaw:angle, distance:64 }
+        }
+      }
+      if (!(zone & Zone.Shore)) continue
+      for (let i=0; i<8; i++) {
+        const angle = i*Math.PI/4, dx = Math.sin(angle), dz = Math.cos(angle)
+        let span = 0
+        while (span < 140 && land.zone(x-dx*(span+step),z-dz*(span+step)) & Zone.Water) span += step
+        if (!span) continue
+        // A river can be very long but narrow. Probe across the channel as well;
+        // rank roomy bays with a marsh edge separately from winding village streams.
+        let breadth = 0
+        for (const side of [-1,1]) {
+          for (let d=step; d<=48; d+=step) {
+            if (!(land.zone(x-dx*24+dz*d*side,z-dz*24-dx*d*side) & Zone.Water)) break
+            breadth += step
+          }
+        }
+        const score = breadth + span/3 + centrality + (zone & Zone.Marsh ? 20 : 0)
+        if (breadth >= 24 && score > bestBank) {
+          bestBank = score
+          // Orbit from over the water; on foot, look back out across it.
+          lake = { name:'Lake', target:[x-dx*19,z-dz*19], feet:[x,z], yaw:angle+Math.PI, distance:106 }
+        } else if (breadth < 24 && span+centrality > bestRiver) {
+          bestRiver = span+centrality
+          river = { name:'River', target:[x-dx*13,z-dz*13], feet:[x,z], yaw:angle+Math.PI, distance:84 }
+        }
+      }
+    }
+  }
+  if (lake) views.push(lake)
+  if (river && (!lake || Math.hypot(lake.feet[0]-river.feet[0],lake.feet[1]-river.feet[1]) > 85)) views.push(river)
+  if (trail) views.push(trail)
+  const station = world.stations[0]
+  if (station) {
+    const {x,z} = station
+    views.push({name:'Station',target:[x,z],feet:nearestRoad(world.roads,x,z).at,yaw:Math.PI*0.68,distance:92})
+  }
+  for (const v of views) {
+    const [x,z] = v.feet
+    if (dry(x,z)) continue
+    search: for (let r=1; r<limit; r++) {
+      for (let i=0; i<16; i++) {
+        const a = i*Math.PI/8, px=x+r*Math.sin(a), pz=z+r*Math.cos(a)
+        if (dry(px,pz)) { v.feet = [px,pz]; break search }
+      }
+    }
+  }
+  return views
+}
+
+export function generate(world: World) {
+  const b = new Batch()
+  const land = buildTerrain(world,b)
+  b.level = 0
+  buildBuildings(world,land,b)
+  const {lights,walls} = buildSettlement(world,land,b)
+  buildNature(world,land,b)
+  for (const {footprint} of world.buildings) {
+    if (footprint.length > 2) walls.push([...footprint,footprint[0]])
+  }
+  const {cols, rows, resolution} = world.terrain
+  // Landing cells for switching from aerial to street view. A bridge counts as dry land.
+  const landing = new Uint8Array(cols * rows)
+  for (let j=0; j<rows; j++) for (let i=0; i<cols; i++) {
+    const zone = land.zone((i-(cols-1)/2)*resolution,(j-(rows-1)/2)*resolution)
+    if (zone & Zone.Water && !(zone & Zone.Road)) landing[j*cols+i] = 2
+    else if (!(zone & Zone.Building)) landing[j*cols+i] = 1
+  }
+  return { ...b.finish(), lights, walls, landing, backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
+    surface:land.heights, views:viewpoints(world,land) }
+}
+export interface District {
+  backdrop?: World['backdrop']
+  name: string
+  size: number
+  views: View[]
+  surface: Float32Array
+  landing: Uint8Array
+  ground: Ground
+  tiles: Tile[]
+  lights: Vec[]
+  walls: Point[][]
+  trunks: Float32Array
+}

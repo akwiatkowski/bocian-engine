@@ -1,0 +1,53 @@
+:root { font: 14px/1.35 system-ui, sans-serif; color: #fffbed; background: #19332e; }
+* { box-sizing: border-box; }
+body, h1, h2 { margin: 0; }
+body { overflow: hidden; }
+canvas { display: block; width: 100vw; height: 100dvh; cursor: grab; touch-action: none; }
+canvas:active { cursor: grabbing; }
+#loading { position: fixed; inset: 0; display: grid; justify-items: center; align-content: center; gap: 14px; background: #173531; }
+#loading img { width: 84px; }
+#loading strong,h1,h2 { font: 500 36px/1 Georgia,serif; letter-spacing: -.025em; }
+#loading span { max-width: 90vw; color: #d3ddc9; }
+main { position: fixed; inset: 0; pointer-events: none; background: linear-gradient(#101c204d,transparent 21%,transparent 77%,#101c203d); }
+nav,aside,footer { pointer-events: auto; }
+header { display: flex; justify-content: space-between; align-items: start; padding: 26px 30px; }
+#title { display: flex; gap: 13px; align-items: center; text-shadow: 0 1px 5px #0f201c99; }
+#title img { width: 58px; filter: drop-shadow(0 2px 6px #08130d40); }
+small { display: block; font-size: 10px; font-weight: 720; letter-spacing: .24em; margin: 0 0 2px 2px; }
+.panel,dialog,output { background: #122a28da; color: #fffbed; border: 1px solid #ffffff36; backdrop-filter: blur(16px); box-shadow: 0 3px 14px #0c190f29; }
+.panel { display: flex; padding: 4px; gap: 2px; border-radius: 30px; }
+button { font: 550 13px/1 system-ui,sans-serif; padding: 0 16px; height: 40px; color: inherit; background: none; border: 0; cursor: pointer; border-radius: 22px; display: flex; align-items: center; justify-content: center; gap: 7px; }
+button[hidden] { display: none; }
+button:hover { background: #ffffff21; }
+button[aria-pressed=true] { background: #fff9e9; color: #173531; }
+button:focus-visible { outline: 2px solid #ffbd60; }
+svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#light button, aside button { width: 38px; height: 38px; padding: 0; }
+#light svg { width: 21px; height: 21px; }
+#light button:first-child[aria-pressed=true] { background: #ffcd78; }
+#dock { position: absolute; bottom: 38px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
+#tools { position: absolute; bottom: 38px; right: 30px; flex-direction: column; }
+#help { font: bold 19px Georgia,serif; }
+footer { position: absolute; left: 16px; bottom: 8px; font-size: 10px; text-shadow: 0 1px 3px #000; }
+a { color: inherit; }
+output { position: absolute; top: 100px; left: 30px; padding: 6px 10px; font: 12px monospace; border-radius: 8px; }
+dialog { width: min(390px,94vw); border-radius: 24px; padding: 28px; }
+dialog::backdrop { background: #08140d55; }
+h2 { font-size: 24px; margin-bottom: 24px; }
+form { position: absolute; right: 12px; top: 15px; }
+form button { font-size: 23px; }
+dl { display: grid; grid-template-columns: auto auto; row-gap: 12px; }
+dd { margin: 0; text-align: right; color: #ffcd78; }
+label { display: grid; gap: 10px; margin-top: 24px; }
+@media (max-width: 850px) {
+  header { padding: 16px; } h1 { font-size: 27px; } #title img { width: 46px; }
+  #dock { flex-direction: column; align-items: center; bottom: 28px; gap: 5px; }
+  button { padding: 0 10px; font-size: 12px; height: 34px; }
+  #tools { right: 14px; bottom: 134px; }
+  #light button,aside button { width: 31px; height: 31px; }
+  #places { max-width: 96vw; overflow-x: auto; }
+  #places button { font-size: 11px; padding: 0 8px; }
+  #title { min-width: 0; }
+  #title div { min-width: 0; }
+  h1 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}
