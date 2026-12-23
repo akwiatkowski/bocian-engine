@@ -3,7 +3,8 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import type { District } from './generate'
 import { Navigation, type Mode } from './navigation'
 import { scenery } from './scenery'
-import { lighting } from './light'
+import { AUTO_LIGHT, lighting } from './light'
+import { soundscape } from './sound'
 import { atmosphere, lens } from './air'
 import { options } from './options'
 import { panorama } from './panorama'
@@ -28,7 +29,6 @@ const lights = document.querySelectorAll<HTMLButtonElement>('#light button')
 const weather = document.querySelector<HTMLButtonElement>('#wet')!
 const query = new URLSearchParams(location.search)
 const settings = options(query)
-const AUTO_LIGHT = 3 // fourth button follows simulation hours
 let lightingMode = query.has('light') ? Number(query.get('light')) : AUTO_LIGHT
 
 function simulation(district:District) {
@@ -45,9 +45,8 @@ function simulation(district:District) {
 }
 
 let nav: Navigation
-let time = 0
 let dirty = true
-const {quality,dialog:graphicsDialog} = graphics(()=>{
+const {quality,dialog:graphicsDialog,adapt} = graphics(()=>{
   if (renderer.getPixelRatio()!==quality.resolution) resize()
   dirty=true
 })
@@ -79,7 +78,7 @@ function load(source: string) {
 function show(district: District) {
   const scene = new T.Scene()
   const engine = simulation(district)
-  const {environment,detail} = scenery(scene,district,engine.state)
+  const {environment,detail,illumination} = scenery(scene,district,engine.state)
   environment(engine.state)
   let revision = engine.state.revision
   const light = lighting(scene,district.lights)
@@ -89,6 +88,7 @@ function show(district: District) {
   const drive = railTraffic(scene,district)
   nav = new Navigation(canvas,district)
   const animate = life(scene,nav,district)
+  const sound = soundscape(district,document.querySelector<HTMLButtonElement>('#sound')!,nav)
   const pose = sessionStorage.getItem('bocian-pose')
   if (pose) {
     sessionStorage.removeItem('bocian-pose')
@@ -139,10 +139,11 @@ function show(district: District) {
   const oldPosition = new T.Vector3(), oldRotation = new T.Quaternion()
   let previous = performance.now(), since = previous, count = 0, oldRange = 0
   let first = true
-  let lastFrame = 0, night = 0
+  let lastFrame = 0, night = 0, lastHours = -1
   function frame(now: number) {
     const elapsed = (now-previous)/1000
-    const state = engine.update(document.hidden || help.open || graphicsDialog.open ? 0 : elapsed)
+    const paused = document.hidden || help.open || graphicsDialog.open
+    const state = engine.update(paused ? 0 : elapsed)
     if (revision !== state.revision) {
       revision = state.revision
       environment(state)
@@ -153,30 +154,36 @@ function show(district: District) {
     previous = now
     const range = nav.mode === 'walk' ? 0 : nav.distance
     const anchor = nav.target
-    const changed = dirty || !camera.position.equals(oldPosition) || !camera.quaternion.equals(oldRotation) || range !== oldRange
-    // Smoke and ripples need only 15 Hz while idle. Input always redraws immediately.
-    if (changed || !stats.hidden || now-lastFrame>=1000/15) {
+    const moving = !camera.position.equals(oldPosition) || !camera.quaternion.equals(oldRotation) || range !== oldRange
+    const skyChanged = lightingMode===AUTO_LIGHT && lastHours!==engine.hours
+    // Only measure full-rate rendering. Idle smoke and ripples deliberately run at 15 Hz.
+    const active = moving || !stats.hidden || (skyChanged && engine.speed>0)
+    adapt(elapsed,!first && !paused && active)
+    const changed = dirty || moving
+    if (changed || skyChanged || !stats.hidden || now-lastFrame>=1000/15) {
       lastFrame=now
-      if (changed) {
-        const fromSunset = Math.abs(state.hours%DAY-DAY/2)-state.daylight/2
-        // Blend the clock with the viewer's three existing art-directed grades:
-        // dawn and dusk occupy the hour either side of sunrise and sunset.
-        time = lightingMode===AUTO_LIGHT ? (fromSunset < -1 ? 0 : fromSunset > 1 ? 2 : 1) : lightingMode
-        weather.setAttribute('aria-pressed',String(state.scenario==='rain'))
-        night = light(camera.position,anchor,range,time,state)
-        const plan = nav.mode === 'plan'
+      const plan = nav.mode === 'plan'
+      if (changed || skyChanged) {
+        lastHours = engine.hours
+        const sky = light(camera.position,anchor,range,lightingMode,state,lastHours)
+        night = sky.night
+        illumination(night,state)
         const fog = scene.fog as T.FogExp2
-        fog.density = plan ? 0.00032 : (time===2 ? 0.0045 : 0.0028)*Math.min(1,150/Math.max(1,range))
+        fog.density = plan ? 0.00032 : (0.0028+0.0017*sky.dark)*Math.min(1,150/Math.max(1,range))
         // At full fog the footprint of a nearby street remains legible from above.
         fog.density += state.weather.fog*(plan ? 0.0011 : 0.016*Math.min(1,90/Math.max(1,range)))
-        air(camera.position,anchor,time,state)
-        detail(camera,plan ? anchor : camera.position,plan ? range*0.55 : camera.position.y-anchor.y,night,state,quality)
+        air(camera.position,anchor,sky,state)
+      }
+      if (changed) {
+        weather.setAttribute('aria-pressed',String(state.scenario==='rain'))
+        detail(camera,plan ? anchor : camera.position,plan ? range*0.55 : camera.position.y-anchor.y,state,quality)
         oldPosition.copy(camera.position)
         oldRotation.copy(camera.quaternion)
         oldRange = range
         dirty = false
       }
       controls(camera)
+      sound(camera,state,night,engine.hours)
       animate(now/1000,night,state)
       if (quality.effects) {
         let post = lenses.get(camera)

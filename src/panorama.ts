@@ -21,6 +21,9 @@ function calendar(hours:number) {
   return {day,iso,label}
 }
 
+function clockLabel(minutes:number) {
+  return `${String(Math.floor(minutes/60)).padStart(2,'0')}:${String(minutes%60).padStart(2,'0')}`
+}
 function seasonFor(month:number):Season {
   if (month<3 || month===12) return 'winter'
   if (month<6) return 'spring'
@@ -54,7 +57,9 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
   const conditions = document.querySelector('#conditions')!
   const date = document.querySelector<HTMLInputElement>('#date')!
   const track = document.querySelector<HTMLInputElement>('#year-track')!
-  const hour = document.querySelector<HTMLSelectElement>('#hour')!
+  const hour = document.querySelector<HTMLInputElement>('#hour')!
+  const sunrise = document.querySelector<HTMLTimeElement>('#sunrise')!
+  const sunset = document.querySelector<HTMLTimeElement>('#sunset')!
   const speed = document.querySelector<HTMLSelectElement>('#speed')!
   const scenario = choose('#scenario',Object.keys(SCENARIO_HOURS))
   const episode = document.querySelector('#episode')!
@@ -65,7 +70,6 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
   const weatherValues = readings('#weather-values')
   const memoryValues = readings('#memory-values')
   const updateMap = inspector(nav,district,atlas)
-  for (let i=0; i<DAY; i++) hour.add(new Option(`${String(i).padStart(2,'0')}:00`,String(i)))
   look.value = style
   const playback = sessionStorage.getItem('bocian-playback')
   if (playback) {
@@ -78,7 +82,7 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
     const url = new URL(location.href)
     const query = url.searchParams
     query.set('style',look.value)
-    query.set('hours',String(engine.state.hours))
+    query.set('hours',String(engine.hours))
     query.set('weather',engine.state.scenario)
     query.set('light',String(lighting()))
     if (engine.fog === null) query.delete('fog')
@@ -92,7 +96,7 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
   }
 
   function seekDay(day:number) {
-    const {hours} = engine.state
+    const {hours} = engine
     engine.seek(hours-hours%YEAR + day*DAY + hours%DAY)
   }
   season.onchange = () => seekDay(SEASON_DAY[season.value as Season])
@@ -103,15 +107,19 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
     date.setCustomValidity(month===2 && day===29 ? 'This simulation uses 365-day years. Choose 28 February or 1 March.' : '')
     if (!date.reportValidity()) return
     const elapsed = Date.UTC(FIRST_YEAR,month-1,day)-Date.UTC(FIRST_YEAR,0,1)
-    engine.seek((year-FIRST_YEAR)*YEAR + elapsed/3600000 + engine.state.hours%DAY)
+    engine.seek((year-FIRST_YEAR)*YEAR + elapsed/3600000 + engine.hours%DAY)
   }
   date.onblur = () => {
     date.setCustomValidity('')
-    date.value = calendar(engine.state.hours).iso
+    date.value = calendar(engine.hours).iso
   }
-  hour.onchange = () => engine.seek(Math.floor(engine.state.hours/DAY)*DAY + Number(hour.value))
+  hour.onfocus = () => { engine.speed = 0 }
+  hour.onchange = () => {
+    if (hour.validity.valid) engine.seek(Math.floor(engine.hours/DAY)*DAY + hour.valueAsNumber/3600000)
+  }
+  hour.onblur = () => { lastMinute = -1 }
   for (const button of timeline.querySelectorAll<HTMLButtonElement>('[data-hours]')) {
-    button.onclick = () => engine.seek(engine.state.hours + Number(button.dataset.hours))
+    button.onclick = () => engine.seek(engine.hours + Number(button.dataset.hours))
   }
   speed.onchange = () => { if (engine.speed) engine.speed = Number(speed.value) }
   play.onclick = () => { engine.speed = engine.speed ? 0 : Number(speed.value) }
@@ -157,8 +165,8 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
     switch (event.code) {
       case 'KeyC': toggle(timeline); break
       case 'KeyM': toggle(atlas); break
-      case 'BracketLeft': engine.seek(engine.state.hours-DAY); break
-      case 'BracketRight': engine.seek(engine.state.hours+DAY); break
+      case 'BracketLeft': engine.seek(engine.hours-DAY); break
+      case 'BracketRight': engine.seek(engine.hours+DAY); break
       case 'Space':
         if (event.target instanceof HTMLButtonElement || event.target instanceof HTMLElement && event.target.matches('summary')) return
         event.preventDefault()
@@ -166,7 +174,8 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
     }
   })
 
-  let lastSpeed = -1
+  let lastSpeed = -1, lastMinute = -1
+  let today = calendar(engine.hours)
   return (camera:T.Camera) => {
     const {state} = engine
     if (state.hours===LAST_HOUR) engine.speed = 0
@@ -179,16 +188,25 @@ export function panorama(nav:Navigation, district:District, engine:Simulation, s
       play.title = `${action} · Space`
       icon.setAttribute('d',engine.speed ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M7 4v16l13-8Z')
     }
+    if (revision!==state.revision) today = calendar(state.hours)
+    const {day,iso,label} = today
+    // Round away sub-microsecond error when converting a picked minute to hours and back.
+    const minute = Math.floor(engine.hours*60+1e-8)
+    if (minute!==lastMinute) {
+      lastMinute = minute
+      const time = clockLabel(minute%(DAY*60))
+      stamp.dateTime = `${iso}T${time}`
+      stamp.textContent = `${label} · ${time}`
+      if (document.activeElement!==hour) hour.value = time
+    }
     if (revision===state.revision) return
     revision = state.revision
     const {weather,memory,hours} = state
-    const {day,iso,label} = calendar(hours)
     const month = Number(iso.slice(5,7))
     season.value = seasonFor(month)
     play.disabled = hours===LAST_HOUR
-    hour.value = String(hours%DAY)
-    stamp.dateTime = `${iso}T${hour.selectedOptions[0].text}`
-    stamp.textContent = `${label} · ${hour.selectedOptions[0].text}`
+    sunrise.textContent = clockLabel(Math.round((DAY-state.daylight)*30))
+    sunset.textContent = clockLabel(Math.round((DAY+state.daylight)*30))
     scenario.value = state.scenario
     conditions.textContent = `${scenario.selectedOptions[0].text} · ${weather.temperature.toFixed(1)} °C`
     if (timeline.hidden) return

@@ -26,7 +26,10 @@ svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width:
 #light button, aside button { width: 38px; height: 38px; padding: 0; }
 #light svg { width: 21px; height: 21px; }
 #light button:first-child[aria-pressed=true] { background: #ffcd78; }
-#wet { pointer-events: auto; margin: 0 8px 0 auto; width: 48px; height: 48px; flex-shrink: 0; }
+#sound, #wet { pointer-events: auto; margin-right: 8px; width: 48px; height: 48px; flex-shrink: 0; }
+#sound { margin-left: auto; }
+#sound[aria-pressed=false] .audible, #sound[aria-pressed=true] .muted { display: none; }
+#sound[aria-pressed=true] { background: #ffcd78; }
 #wet[aria-pressed=true] { background: #b7dce0; }
 #panorama { position: absolute; top: 84px; right: 30px; pointer-events: auto; }
 #panorama select { height: 33px; border: 0; border-radius: 20px; font: 550 13px system-ui; padding: 0 9px; background: transparent; color: inherit; cursor: pointer; color-scheme: dark; }
@@ -42,6 +45,8 @@ dialog { width: min(390px,94vw); border-radius: 24px; padding: 28px; }
 dialog::backdrop { background: #08140d55; }
 #graphics { width: min(405px, 96vw); margin: auto 24px auto auto; padding: 24px; color-scheme: dark; }
 #graphics::backdrop { background: #08140d14; }
+#adaptive-help, #quality-status { font-size: 12px; color: #d3ddc9; margin: 0 0 4px; }
+#quality-status { color: #ffcd78; font-variant-numeric: tabular-nums; }
 #graphics fieldset { border: 0; border-top: 1px solid #fff3; margin: 0 0 20px; padding: 7px 0 0; }
 #graphics legend { color: #ffcd78; padding: 0 10px 0 0; font-size: 11px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; }
 #graphics label, #graphics > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 42px; margin: 0; }
@@ -101,7 +106,10 @@ dialog label { display: grid; gap: 10px; margin-top: 24px; }
 .sheet .close { font-size: 21px; width: 34px; }
 .line { display: flex; align-items: center; gap: 6px; justify-content: space-between; margin-block: 4px; }
 .line:first-child { margin-bottom: 10px; }
-.sheet select, #date {
+#daylight span { display: flex; align-items: center; gap: 5px; }
+#daylight svg { color: var(--gold); }
+#daylight span + span svg { color: #ffa986; }
+.sheet select, #date, #hour {
   font: inherit;
   color: inherit;
   min-width: 0;
@@ -158,7 +166,7 @@ dialog label { display: grid; gap: 10px; margin-top: 24px; }
   button { padding: 0 10px; font-size: 12px; height: 34px; }
   #tools { right: 14px; bottom: 134px; }
   #light button,aside button { width: 31px; height: 31px; }
-  #wet { width: 41px; height: 41px; }
+  #sound, #wet { width: 41px; height: 41px; }
   #panorama { top: 75px; right: 14px; }
   #panorama select { font-size: 12px; }
   #simulation { --top: 75px; left: 14px; }
@@ -181,6 +189,8 @@ dialog label { display: grid; gap: 10px; margin-top: 24px; }
   output { bottom: 123px; right: auto; left: 12px; font-size: 11px; }
 }
 @media (max-width: 365px) {
+  #title img { display: none; }
+  #sound, #wet { margin-right: 4px; width: 36px; }
   #inspect svg { display: none; }
   #climate { gap: 2px; padding-inline: 6px; font-size: 12px; }
   #inspect { padding-inline: 8px; }

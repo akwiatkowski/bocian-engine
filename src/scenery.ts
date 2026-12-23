@@ -109,20 +109,23 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   }
   const margin = TILE / Math.SQRT2
   const near = 55 + margin, middle = 145 + margin
-  function detail(camera:T.Camera, eye:T.Vector3, altitude:number, night:number, state:WorldState, quality:Quality) {
-    reflect(eye,quality.reflections,state)
-    canopy(camera,eye,altitude,quality,state)
-    crops(state,camera.position)
+  // Fractional clock ticks only change light, not tile visibility or vegetation.
+  function illumination(night:number, state:WorldState) {
     climate.light.value = (1-night*0.8)*(0.78-0.18*state.weather.cloud)
     twilight.value = night*3.1
     lamp.emissiveIntensity = night*3.5
     spill.visible = night > 0
     spill.opacity = night*0.52
+  }
+  function detail(camera:T.Camera, eye:T.Vector3, altitude:number, state:WorldState, quality:Quality) {
+    reflect(eye,quality.reflections,state)
+    canopy(camera,eye,altitude,quality,state)
+    crops(state,camera.position)
     for (const {x,z,level,group} of tiles) {
       const d = (eye.x-x)**2 + (eye.z-z)**2 + altitude*altitude
       group.visible = level === 0 || (level === 1 && d < middle*middle) || (level === 2 && d < near*near)
         || (level === 3 && d >= middle*middle) || (level === 4 && d >= near*near && d < middle*middle)
     }
   }
-  return {environment,detail}
+  return {environment,detail,illumination}
 }

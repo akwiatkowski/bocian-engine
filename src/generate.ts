@@ -1,3 +1,4 @@
+import type { Vector3 } from 'three'
 import { Batch, type Ground, type Tile, type Vec } from './batch'
 import type { Style } from './options'
 import { Grid } from './land/grid'
@@ -16,6 +17,7 @@ import type { Point, World } from './world'
 interface View {
   name: string
   moving?: boolean
+  motor?: {position:Vector3; speed:number}
   target: Point
   feet: Point
   yaw: number
@@ -153,6 +155,7 @@ export function generate(world: World, style: Style) {
   return { ...b.finish(), walls, landing, decks:[...land.decks,...land.bridges], backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
     fields, fieldIds, zones, trees:b.trees, shore:land.shore, level:land.level, lake:land.lake, clearance:new Float32Array(landing.length),
     lights:b.derelict ? [] : lights, chimneys:b.derelict ? [] : b.chimneys,
+    soundSites:b.soundSites,
     surface:land.heights, routes:land.routes, views:viewpoints(world,land) }
 }
 export interface District {
@@ -174,6 +177,7 @@ export interface District {
   routes: Land['routes']
   ground: Ground
   tiles: Tile[]
+  soundSites: Batch['soundSites']
   lights: Vec[]
   chimneys: Vec[]
   walls: Point[][]

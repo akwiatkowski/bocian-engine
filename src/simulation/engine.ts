@@ -45,6 +45,8 @@ export class Simulation {
   }
 
   get state() { return this.snapshot }
+  // Fractional hours for the sky and clock. Weather and terrain still update hourly.
+  get hours() { return this.cursor }
   get timeline():readonly Readonly<Episode>[] { return this.events }
   get fog() { return this.fogOverride }
 

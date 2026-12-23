@@ -5,7 +5,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import type { District } from './generate'
 import { Grid, Zone } from './land/grid'
-import { sunHeight } from './light'
+import type { Sunlight } from './light'
 import type { WorldState } from './simulation/contracts'
 import { random } from './world'
 
@@ -73,13 +73,14 @@ export function atmosphere(scene: T.Scene, district: District) {
   const bank = new T.Vector3()
   const right=new T.Vector3(), axis=new T.Vector3(), toward=new T.Vector3(), third=new T.Vector3()
   const matrix=new T.Matrix4()
-  return (eye:T.Vector3, center:T.Vector3, time:number, state:WorldState) => {
+  const mistDusk = new T.Color(0xf3d9b8), mistNight = new T.Color(0x6885aa)
+  return (eye:T.Vector3, center:T.Vector3, light:Sunlight, state:WorldState) => {
     const {cloud,fog,humidity,windX,windZ} = state.weather
-    const dusk = time===1
-    shafts.material.opacity = (dusk ? 0.15 : 0.067)*(1-cloud*cloud)*(1-fog)
+    const {dusk,dark} = light
+    shafts.material.opacity = (0.067*(1-dusk-dark)+0.15*dusk)*(1-cloud*cloud)*(1-fog)
     shafts.count = 0
-    if (time!==2 && shafts.material.opacity>0.009) {
-      axis.set(325,sunHeight(time,state.daylight),-90).normalize()
+    if (shafts.material.opacity>0.009) {
+      axis.copy(light.direction)
       for (const p of woods) {
         if (p.distanceToSquared(center)>85**2) continue
         toward.subVectors(eye,p).normalize()
@@ -98,8 +99,9 @@ export function atmosphere(scene: T.Scene, district: District) {
     const calm = 1-T.MathUtils.smoothstep(Math.hypot(windX,windZ),1,8)
     const damp = T.MathUtils.smoothstep(humidity,0.6,0.95)
     // The visibility control also governs bank mist, independently of rain.
-    mist.material.opacity = fog*(0.14+calm*damp*((dusk ? 0.19 : time===2 ? 0.12 : 0.065)+0.1*state.memory.groundwater))
-    mist.material.color.setHex(time===2 ? 0x6885aa : dusk ? 0xf3d9b8 : 0xc5d7de)
+    const bankMist = 0.065*(1-dusk-dark)+0.19*dusk+0.12*dark
+    mist.material.opacity = fog*(0.14+calm*damp*(bankMist+0.1*state.memory.groundwater))
+    mist.material.color.setHex(0xc5d7de).lerp(mistNight,dark).lerp(mistDusk,dusk)
     mist.count = 0
     if (mist.material.opacity<0.008) return
     wind.value.set(windX,windZ)

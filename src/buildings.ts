@@ -55,6 +55,12 @@ export function buildBuildings(world: World, land: Land, b: Batch) {
     roof(walls, ring, span, style, floor + style.height, front, variation)
     if (style.church) church(walls, front, style, floor, land.height)
     approach(front, style, land, world, porch)
+    // Locate sounds on the facade even in scenes without walkable interiors.
+    if (!b.derelict && (style.church || style.house)) {
+      const [x,z] = front.point(front.width/2,0)
+      if (style.church) b.soundSites.bells.push([x,floor+style.height+5,z]) // m, tower above the nave
+      else b.soundSites.homes.push([x,floor+0.6,z]) // m, dog at the doorstep
+    }
   }
   b.level = 0
 }

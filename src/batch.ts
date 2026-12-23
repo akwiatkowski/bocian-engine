@@ -60,6 +60,7 @@ const along = new Vector3(), across = new Vector3(), normal = new Vector3()
 export class Batch {
   readonly derelict: boolean
   readonly chimneys: Vec[] = []
+  readonly soundSites: {bells:Vec[]; homes:Vec[]} = {bells:[],homes:[]}
   readonly trees: TreeSite[] = []
   constructor(readonly style: Style) {
     this.derelict = style === 'Abandoned' || style === 'Rewilded'

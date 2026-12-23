@@ -102,7 +102,10 @@ function service(scene:T.Scene, district:District, route:TrainRoute, series:Seri
   spray.visible = false
   train.add(spray)
   scene.add(train)
-  const view: District['views'][number] = {name:series,moving:true,target:[0,0],feet:[0,0],yaw:0,distance:48}
+  // Kolejowy KOMIS: EN76 has powered end cars, EN57 a powered centre car.
+  // Keep the emitter on one physical car even when the unit reverses.
+  const motor = {position:bodies[elf ? 0 : 1].mesh.position,speed:0}
+  const view: District['views'][number] = {name:series,moving:true,motor,target:[0,0],feet:[0,0],yaw:0,distance:48}
   district.views.push(view)
   const point = new T.Vector3(), tangent = new T.Vector3()
   const matrix = new T.Matrix4(), sheen = new T.Color(0x9caec2)
@@ -113,6 +116,7 @@ function service(scene:T.Scene, district:District, route:TrainRoute, series:Seri
     const signed = schedule(seconds-start)
     const tail = Math.abs(signed)-unit.length/2
     const speed = seconds>previous && seconds!==start ? Math.min(SPEED,Math.abs(tail-lastTail)/(seconds-previous)) : 0
+    motor.speed = speed
     lastTail = tail
     previous = seconds
     if (state && state.revision!==revision) {

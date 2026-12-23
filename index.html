@@ -26,6 +26,13 @@
   <main hidden>
     <header>
       <div id="title"><img src="./stork.svg" alt=""><div><small>BOCIAN</small><h1></h1></div></div>
+      <button class="panel" id="sound" aria-label="Landscape sound" title="Landscape sound" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 9h4l5-4v14l-5-4H3Z"/>
+          <path class="muted" d="m16 10 5 5m0-5-5 5"/>
+          <path class="audible" d="M16 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/>
+        </svg>
+      </button>
       <button class="panel" id="wet" aria-label="Wet weather" aria-pressed="false" title="Rain / natural weather · R"><svg viewBox="0 0 24 24"><path d="M12 2C10 6 5 10 5 15a7 7 0 0 0 14 0c0-5-5-9-7-13Z"/><path d="M9 15a3 3 0 0 0 3 3"/></svg></button>
       <nav class="panel" id="light" aria-label="Lighting">
         <button aria-label="Day" title="Day · 1" aria-pressed="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
@@ -55,9 +62,14 @@
         <div class="line"><h2>Time &amp; weather</h2><button class="close" aria-label="Close time and weather">×</button></div>
         <div class="line">
           <input type="date" id="date" min="2026-01-01" max="2125-12-31" required aria-label="Simulation date">
-          <select id="hour" aria-label="Hour"></select>
+          <input type="time" id="hour" aria-label="Time of day" required>
+        </div>
+        <div class="line" id="daylight">
+          <span title="Sunrise"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17h20M6 17a6 6 0 0 1 12 0M12 8V2m-3 3 3-3 3 3M5 10 3 8m16 2 2-2"/></svg><time id="sunrise" aria-label="Sunrise"></time></span>
+          <span title="Sunset"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17h20M6 17a6 6 0 0 1 12 0M12 2v6m-3-3 3 3 3-3M5 10 3 8m16 2 2-2"/></svg><time id="sunset" aria-label="Sunset"></time></span>
           <select id="speed" aria-label="Playback speed" title="Simulated time per real second">
-            <option value="1">1 h/s</option><option value="6">6 h/s</option><option value="24">1 d/s</option>
+            <option value="0.1">6 min/s</option>
+            <option value="1" selected>1 h/s</option><option value="6">6 h/s</option><option value="24">1 d/s</option>
             <option value="168">7 d/s</option><option value="720">30 d/s</option>
           </select>
         </div>
@@ -121,6 +133,12 @@
   <dialog id="graphics" aria-labelledby="gfx-title">
     <form method="dialog"><button aria-label="Close settings">×</button></form>
     <h2 id="gfx-title">Graphics</h2>
+    <fieldset>
+      <legend>Performance</legend>
+      <label>Adaptive quality<input type="checkbox" id="adaptive" aria-describedby="adaptive-help"></label>
+      <p id="adaptive-help">Adjust detail, reflections and resolution up to the limits below.</p>
+      <span id="quality-status" hidden></span>
+    </fieldset>
     <fieldset>
       <legend>Nearby trees</legend>
       <label>Leaves &amp; branches
