@@ -145,7 +145,7 @@ async function benchmark(simulation:Simulation,nav:Navigation,district:District,
   for (const route of routes) {
     status.textContent=`Flying over ${route.name.toLowerCase()}…`
     nav.restore(flightPose(route,0,district.size,landmark),true)
-    nav.resize(innerWidth,innerHeight)
+    nav.resize(innerWidth/innerHeight)
     for (let i=0;i<WARM_FRAMES;i++) await frame(simulation,signal)
     const intervals:number[]=[]
     let maxTriangles=0, maxDraws=0, peakHeap=memory(renderer).heapBytes
