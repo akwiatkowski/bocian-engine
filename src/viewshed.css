@@ -1,0 +1,13 @@
+#viewshed { margin: 3px 0 10px; }
+#viewshed strong { color: var(--gold); }
+#viewshed canvas { display: block; width: 100%; background: #0c2123; border-radius: 8px; margin: 5px 0; }
+#viewshed canvas[tabindex] { cursor: crosshair; max-width: min(100%, max(200px, 36dvh)); margin: 9px auto 5px; }
+#viewshed .sight-heights { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#viewshed .sight-heights label { min-width: 0; font-size: 12px; }
+#viewshed input { display: block; width: 100%; margin-top: 3px; border: 1px solid #fff4; border-radius: 9px; padding: 6px; background: #112421; color: inherit; font: inherit; }
+#viewshed input:invalid { border-color: #ffa986; }
+#viewshed .sight-key { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+#viewshed .sight-key span::before { content: ''; display: inline-block; vertical-align: middle; width: 12px; height: 12px; margin-right: 4px; background: #a4d89f; border-radius: 2px; }
+#viewshed .sight-key span:nth-child(2)::before { background: #294442; box-shadow: inset 0 0 0 1px #fff5; }
+#viewshed .sight-key span:last-child::before { background: repeating-linear-gradient(135deg,#88b6c6 0 3px,#527272 3px 4px); }
+#viewshed .sight-area { text-align: center; }

@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import type { District } from './generate'
 import { provenanceLabel } from './provenance'
 import { drawProvenance } from './provenanceView'
+import { viewshed } from './viewshed'
 import { Zone } from './land/grid'
 import type { Navigation } from './navigation'
 import { historyView, measurement, scalarLabels } from './historyView'
@@ -168,6 +169,7 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement,eng
   const plant = document.querySelector('#plant')!
   const localValues = readings('#local-values')
   const history = historyView(engine,site)
+  const sight = viewshed(district,nav,engine)
   const detail = document.createElement('p')
   detail.id = 'fine-climate'
   detail.hidden = true
@@ -397,7 +399,10 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement,eng
       reading.textContent = `${layers[key]} · ${value}`
       site.append(reading)
     }
-    if (moved) history.select({x,z,water,lake:!!district.lake[i],specimen},name)
+    if (moved) {
+      history.select({x,z,water,lake:!!district.lake[i],specimen},name)
+      sight.select(x,z)
+    }
     localValues({
       'Temperature': measurement('temperature',grid.temperature[local]), 'Soil moisture': measurement('soil',grid.soil[local]),
       'Groundwater': percent(grid.groundwater[local]), 'Drought stress': percent(grid.drought[local]),
@@ -412,6 +417,7 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement,eng
   return (view:T.Camera,state:WorldState) => {
     camera = view
     if (!moved) history.step()
+    sight.step()
     const now = performance.now()
     // The observer can enter or leave the fine patch while time is paused.
     if (moved || now-lastDetail>=250) {
