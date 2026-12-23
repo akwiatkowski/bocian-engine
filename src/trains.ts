@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import type { District } from './generate'
 import type { TrainRoute } from './land/rail'
+import { cell, type WorldState } from './simulation/contracts'
 import { bogie, carriage, stock, type Series } from './rollingStock'
 
 // A regional shuttle, not a live timetable. The turnback at either map edge
@@ -44,14 +45,14 @@ function timetable(length:number, half:number, stop:number, reverse:boolean) {
 }
 
 export function railTraffic(scene:T.Scene, district:District) {
-  const services: ((seconds:number)=>void)[] = []
+  const services: ((seconds:number,state?:WorldState)=>void)[] = []
   for (const route of district.routes) {
     const series = services.length ? 'EN57' : 'EN76'
     const train = service(scene,district,route,series)
     if (train) services.push(train)
   }
-  return (seconds:number) => {
-    for (const drive of services) drive(seconds)
+  return (seconds:number,state?:WorldState) => {
+    for (const drive of services) drive(seconds,state)
   }
 }
 
@@ -69,9 +70,13 @@ function service(scene:T.Scene, district:District, route:TrainRoute, series:Seri
   train.name = series
   const frontLights = new T.MeshBasicMaterial()
   const rearLights = new T.MeshBasicMaterial()
+  const body = new T.MeshPhongMaterial({vertexColors:true,side:T.DoubleSide,shininess:54})
+  const haze = new T.MeshBasicMaterial({color:0xffe6b7,vertexColors:true,transparent:true,
+    depthWrite:false,blending:T.AdditiveBlending,visible:false})
+  const reverseHaze = haze.clone()
   const truck = bogie()
   const bogies: {mesh:T.Mesh; offset:number}[] = []
-  const bodies: {mesh:T.Mesh; rear:T.Mesh; front:T.Mesh; center:number}[] = []
+  const bodies: {mesh:T.Mesh; snow:T.Mesh; rear:T.Mesh; front:T.Mesh; center:number; first:boolean}[] = []
   const pitch = unit.length/unit.cars
   // In metres: the Elf uses a shared Jacobs bogie at each joint. EN57 cars
   // have two independent pivots inset from the ends, including the motor car.
@@ -86,26 +91,47 @@ function service(scene:T.Scene, district:District, route:TrainRoute, series:Seri
     const first = i===0, last = i===unit.cars-1
     const rear = elf && !first ? bogies.at(-1)!.mesh : addBogie(i*pitch+overhang)
     const front = addBogie((i+1)*pitch-(elf && !last ? 0 : overhang))
-    const mesh = carriage(series,first || last,i===1,first ? rearLights : frontLights)
-    if (first) {
-      mesh.geometry.rotateY(Math.PI)
-      for (const light of mesh.children) light.position.z *= -1
-    }
+    const {mesh,snow} = carriage(series,first || last,i===1,body,first ? rearLights : frontLights,first ? reverseHaze : haze)
     train.add(mesh)
     const center = elf && (first || last) ? (pitch/2-(first ? overhang : 0))/(pitch-overhang) : 0.5
-    bodies.push({mesh,rear,front,center})
+    bodies.push({mesh,snow,rear,front,center,first})
   }
+  const spray = new T.InstancedMesh(new T.IcosahedronGeometry(),
+    new T.MeshBasicMaterial({transparent:true,depthWrite:false}),28)
+  spray.frustumCulled = false
+  spray.visible = false
+  train.add(spray)
   scene.add(train)
   const view: District['views'][number] = {name:series,moving:true,target:[0,0],feet:[0,0],yaw:0,distance:48}
   district.views.push(view)
   const point = new T.Vector3(), tangent = new T.Vector3()
+  const matrix = new T.Matrix4(), sheen = new T.Color(0x9caec2)
   let start: number | undefined
-  return (seconds:number) => {
+  let previous = 0, lastTail = 0, revision = -1
+  return (seconds:number,state?:WorldState) => {
     start ??= seconds
     const signed = schedule(seconds-start)
     const tail = Math.abs(signed)-unit.length/2
-    frontLights.color.setHex(signed>0 ? 0xfff0cc : 0xff1909)
-    rearLights.color.setHex(signed>0 ? 0xff1909 : 0xfff0cc)
+    const speed = seconds>previous && seconds!==start ? Math.min(SPEED,Math.abs(tail-lastTail)/(seconds-previous)) : 0
+    lastTail = tail
+    previous = seconds
+    if (state && state.revision!==revision) {
+      revision = state.revision
+      body.specular.setHex(0x13181e).lerp(sheen,state.memory.wetness)
+      body.color.setScalar(1-state.memory.wetness*0.15)
+      haze.opacity = reverseHaze.opacity = state.weather.fog*0.33
+      const depth = Math.min(0.13,state.memory.snow*0.45)
+      for (const {snow} of bodies) {
+        snow.visible = depth>0.004
+        snow.scale.y = depth
+        snow.position.y = 3.66+depth/2
+      }
+    }
+    const fog = state?.weather.fog ?? 0
+    haze.visible = fog>0.01 && signed>0
+    reverseHaze.visible = fog>0.01 && signed<0
+    frontLights.color.setHex(signed>0 ? 0xfff0cc : 0xff1909).multiplyScalar(1+2*fog)
+    rearLights.color.setHex(signed>0 ? 0xff1909 : 0xfff0cc).multiplyScalar(1+2*fog)
     for (const {mesh,offset} of bogies) {
       const u = (tail+offset)/length
       // Align both axles (model wheelbase 2.24 m), including on grades.
@@ -116,10 +142,35 @@ function service(scene:T.Scene, district:District, route:TrainRoute, series:Seri
       tangent.sub(point).normalize()
       mesh.rotation.set(-Math.asin(tangent.y),Math.atan2(tangent.x,tangent.z),0,'YXZ')
     }
-    for (const {mesh,rear,front,center} of bodies) {
+    for (const {mesh,rear,front,center,first} of bodies) {
       mesh.position.lerpVectors(rear.position,front.position,center)
       tangent.subVectors(front.position,rear.position).normalize()
+      if (first) tangent.negate()
       mesh.rotation.set(-Math.asin(tangent.y),Math.atan2(tangent.x,tangent.z),0,'YXZ')
+    }
+    // Both end cars face outwards. A reversal moves the wake, not the camera.
+    spray.visible = false
+    if (state && speed>1) {
+      const trailing = signed>0 ? bodies[0].mesh : bodies.at(-1)!.mesh
+      const site = cell(state.environment,trailing.position.x,trailing.position.z)
+      const powder = state.environment.snow[site]>0.02
+      const moisture = powder ? 1 : state.memory.wetness
+      spray.visible = moisture>0.18
+      if (spray.visible) {
+        spray.position.copy(trailing.position)
+        spray.quaternion.copy(trailing.quaternion)
+        spray.material.color.setHex(powder ? 0xf1f6ff : 0xb9d7ec)
+        spray.material.opacity = moisture*(speed/SPEED)*(powder ? 0.41 : 0.27)
+        for (let i=0;i<spray.count;i++) {
+          const t = (seconds*1.6+i*0.618)%1
+          const radius = (powder ? 0.36 : 0.2)*Math.sin(t*Math.PI)
+          const side = i%2 ? 1 : -1
+          matrix.makeScale(radius,radius,radius*1.7)
+          matrix.setPosition(side*(1.15+t*(1+0.4*Math.sin(i))),0.25+4*t*(1-t),pitch/2-2+t*speed*0.48)
+          spray.setMatrixAt(i,matrix)
+        }
+        spray.instanceMatrix.needsUpdate = true
+      }
     }
     // Keep the same cab through a reversal so the camera never jumps a train length.
     const cab = elf ? bodies.at(-1)! : bodies[0]

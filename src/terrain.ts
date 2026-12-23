@@ -3,7 +3,7 @@ import { random, type Height, type Point, type World } from './world'
 import { Grid, Zone, clamp } from './land/grid'
 import { buildTransport } from './land/transport'
 import { smoothRails, type TrainRoute } from './land/rail'
-import { frozenWater, iceSheet, seasonalGround } from './seasons'
+import { FLOOD_BAND } from './seasons'
 
 export { Zone }
 export interface Deck {
@@ -11,11 +11,15 @@ export interface Deck {
   end: Point
   halfWidth: number
   y: number
+  endY?: number
 }
 export interface Land {
   height: Height
   heights: Float32Array
-  ice?: Uint8Array
+  shore: Float32Array
+  level: Float32Array
+  lake: Uint8Array
+  bridges: Deck[]
   zone: (x: number, z: number) => number
   reservePath: (a: Point, b: Point, radius: number) => void
   reserveBuilding: (a: Point, b: Point, radius: number) => void
@@ -44,8 +48,7 @@ export function buildTerrain(world: World, b: Batch): Land {
   smooth(grid, grade, scratch, 4)
   const valley = grade.slice()
   smooth(grid, valley, scratch, 15)
-  const { shore, level } = mapWater(world, grid, grade, valley)
-  const ice = b.season==='winter' ? frozenWater(world,grid,shore) : undefined
+  const { shore, level, lake } = mapWater(world, grid, grade, valley)
   const {zone, reservePath, reserveBuilding} = mapZones(world, grid, grid.sample(shore))
   const corridor = scratch.fill(0)
   for (const { path, width } of world.roads) {
@@ -91,6 +94,9 @@ export function buildTerrain(world: World, b: Batch): Land {
       const fleck = jitter() - 0.5
       y += (1 - route) * clamp(d / SHORE) * (patch - 0.5 + fleck * 0.32) * 0.28
       ground[i] = y
+      // Extend the water mesh under the floodplain. Keep it below dry hollows
+      // and bury the outer edge even at the model's highest flood stage.
+      if (d >= 0) level[i] = Math.min(water, y - 0.75 * d / FLOOD_BAND)
       heights[i] = d < 0 ? water : y
       if (flags & (Zone.Road | Zone.Rail)) heights[i] = grade[i] + (flags & Zone.Rail ? 0.17 : 0.08)
       let palette = grass[i] ? PALETTE.grass : PALETTE.meadow
@@ -108,13 +114,6 @@ export function buildTerrain(world: World, b: Batch): Land {
       colors[i] = soil ? mix(base, mix(PALETTE.bank[0], PALETTE.bank[1], patch), soil) : base
       // Bake soft contact at foundations into the ground, independent of sun
       // direction and the limited range of the moving shadow camera.
-      if (b.season!=='summer' && d>0) {
-        const cover = seasonalGround(b,zone,x,z,flags,clamp(tone))
-        const rise = cover.depth * clamp(d/2) * (1-route)
-        colors[i] = mix(colors[i],cover.color,cover.weight)
-        ground[i] += rise
-        heights[i] += rise
-      }
       const adjacent = zone(x-2,z) | zone(x+2,z) | zone(x,z-2) | zone(x,z+2)
       if ((flags | adjacent) & Zone.Building) {
         colors[i] = mix(colors[i],0x342e21,flags & Zone.Building ? 0.46 : 0.17)
@@ -124,17 +123,14 @@ export function buildTerrain(world: World, b: Batch): Land {
   b.level = 0
   b.ground(ground, colors, cols, rows, resolution)
   drawWater(b, grid, shore, level)
-  if (ice) {
-    iceSheet(b,grid,level,ice)
-    for (let i=0; i<ice.length; i++) if (ice[i]) heights[i] = Math.max(heights[i],level[i]+0.052)
-  }
-  const routes = buildTransport(world, b, grid, grid.sample(grade), grid.sample(shore), zone, heights)
+  const bridges: Deck[] = []
+  const routes = buildTransport(world, b, grid, grid.sample(grade), grid.sample(shore), zone, heights, bridges)
   const decks: Deck[] = []
   function deck(start: Point, end: Point, halfWidth: number, y: number) {
     decks.push({start,end,halfWidth,y})
     reservePath(start,end,halfWidth)
   }
-  return { height:grid.sample(heights), heights, ice, zone, reservePath, reserveBuilding, decks, deck, routes }
+  return { height:grid.sample(heights), heights, shore, level, lake, zone, reservePath, reserveBuilding, decks, deck, bridges, routes }
 }
 
 function mapZones(world: World, terrain: Grid, bankDistance: Height) {
@@ -216,6 +212,7 @@ function mapWater(world: World, grid: Grid, grade: Float32Array, valley: Float32
       }
     }, true)
   }
+  const lake = new Uint8Array(grid.length)
   const stream = new Float32Array(grid.length).fill(BANK)
   for (const { path, width } of world.waterways) {
     // Preserve a continuous wetted strip even across the grid's long diagonal.
@@ -229,11 +226,13 @@ function mapWater(world: World, grid: Grid, grade: Float32Array, valley: Float32
       const x = (i%grid.cols)*grid.step, z = Math.floor(i/grid.cols)*grid.step
       shore[i] += (noise(x/7,z/7)*3 + noise(x/3,z/3)-2)*(1-Math.abs(shore[i])/SHORE)
     }
+    // A mapped channel through a pond keeps its current, even in deep water.
+    if (shore[i] < 0 && stream[i] > 0) lake[i] = 1
     if (stream[i] >= BANK) continue
     level[i] += (valley[i] - 0.68 - level[i]) * clamp(shore[i] / BANK)
     shore[i] = Math.min(shore[i], stream[i])
   }
-  return { shore, level }
+  return { shore, level, lake }
 }
 
 function drawWater(b: Batch, grid: Grid, shore: Float32Array, level: Float32Array) {
@@ -244,18 +243,14 @@ function drawWater(b: Batch, grid: Grid, shore: Float32Array, level: Float32Arra
     for (let col = 0; col < cols - 1; col++) {
       const i = row * cols + col
       const edge = Math.min(shore[i], shore[i + 1], shore[i + cols], shore[i + cols + 1])
-      if (edge >= 0) continue
+      if (edge >= FLOOD_BAND) continue
       const x = col * step - grid.halfWidth
-      const a: Vec = [x, level[i], z], c: Vec = [x + step, level[i + cols + 1], z + step]
+      // Match PlaneGeometry's diagonal: water depth is then linear inside
+      // each triangle, including where the channel gradient changes.
+      const west: Vec = [x, level[i+cols], z+step], east: Vec = [x+step, level[i+1], z]
       const shallows = 0.8 * clamp(1 + edge / 14) + 0.16 * noise(x / 19, z / 7)
-      b.water(a, [x, level[i + cols], z + step], c, mix(PALETTE.water[0], PALETTE.water[1], shallows + jitter() * 0.04))
-      b.water(a, c, [x + step, level[i + 1], z], mix(PALETTE.water[0], PALETTE.water[1], shallows + jitter() * 0.04))
-      // Broken wind streaks only in open water, short enough to follow the local slope.
-      if (edge < -3 && jitter() < 0.14) {
-        const y = level[i]+0.035
-        const reach = step*(0.14 + jitter()*0.43)
-        b.tri([x,y,z],[x+reach,y,z+0.12],[x+reach*0.68,y,z+0.16],0x97c7bc)
-      }
+      b.water([x, level[i], z], west, east, mix(PALETTE.water[0], PALETTE.water[1], shallows + jitter() * 0.04))
+      b.water(west, [x+step, level[i+cols+1], z+step], east, mix(PALETTE.water[0], PALETTE.water[1], shallows + jitter() * 0.04))
     }
   }
 }

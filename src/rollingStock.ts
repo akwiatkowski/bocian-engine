@@ -48,12 +48,12 @@ class Body {
     this.tint(rgb,6)
   }
 
-  mesh() {
+  mesh(material:T.Material=paint) {
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position',new T.Float32BufferAttribute(this.positions,3))
     geometry.setAttribute('color',new T.Float32BufferAttribute(this.colors,3))
     geometry.computeVertexNormals()
-    const mesh = new T.Mesh(geometry,paint)
+    const mesh = new T.Mesh(geometry,material)
     mesh.receiveShadow = true
     return mesh
   }
@@ -73,7 +73,19 @@ export function bogie() {
   return b.mesh()
 }
 
-export function carriage(series:Series, cab:boolean, collector:boolean, lights:T.Material) {
+const powder = new T.MeshLambertMaterial({color:0xe9f1fb})
+// Light scattering in fog fades along the beam, without adding shadow passes.
+const beam = new T.ConeGeometry(1.25,10,12,4,true)
+const beamPositions = beam.getAttribute('position')
+const beamColors = new T.BufferAttribute(new Float32Array(beamPositions.count*4),4)
+for (let i=0;i<beamPositions.count;i++) {
+  const falloff = (beamPositions.getY(i)+5)/10
+  beamColors.setXYZW(i,1,1,1,falloff**2)
+}
+beam.setAttribute('color',beamColors)
+beam.translate(0,-5,0).rotateX(-Math.PI/2)
+
+export function carriage(series:Series, cab:boolean, collector:boolean, body:T.Material, lights:T.Material, haze:T.Material) {
   const elf = series === 'EN76'
   const half = stock[series].length/stock[series].cars/2
   const end = half-0.21 // half the flexible inter-car connection (m)
@@ -126,16 +138,24 @@ export function carriage(series:Series, cab:boolean, collector:boolean, lights:T
     else classicCab(b,end)
     b.block(0,0.89,end,0.49,0.34,0.42,RUBBER)
   }
-  const mesh = b.mesh()
+  const mesh = b.mesh(body)
+  const snow = new T.Mesh(cube,powder)
+  snow.position.set(0,3.66,center)
+  snow.scale.set(2.26,0,length)
+  snow.visible = false
+  snow.receiveShadow = true
+  mesh.add(snow)
   if (cab) {
     const lens = new T.CylinderGeometry(0.113,0.113,0.064,12).rotateX(Math.PI/2)
     for (const side of [-1,1]) {
       const lamp = new T.Mesh(lens,lights)
       lamp.position.set(side*0.94,1.45,end+0.064)
-      mesh.add(lamp)
+      const light = new T.Mesh(beam,haze)
+      light.position.copy(lamp.position)
+      mesh.add(lamp,light)
     }
   }
-  return mesh
+  return {mesh,snow}
 }
 
 function classicCab(b:Body,z:number) {

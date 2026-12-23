@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import RAPIER from '@dimforge/rapier3d-compat'
 import type { District } from './generate'
+import { deckHeight } from './seasons'
 
 const EYE = 1.68 // eye height in metres
 const RADIUS = 0.32 // pedestrian clearance, including shoulders
@@ -83,47 +84,87 @@ export class Navigation {
     },{passive:false})
   }
 
-  // Walk the actual plank or log even when narrower than a terrain sample.
-  private deckAt(x:number,z:number) {
-    for (const {start:[ax,az],end:[bx,bz],halfWidth,y} of this.district.decks) {
-      const dx=bx-ax, dz=bz-az
-      const t=T.MathUtils.clamp(((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz),0,1)
-      if ((x-ax-t*dx)**2 + (z-az-t*dz)**2 <= halfWidth**2) return y
-    }
+  height(x:number,z:number) {
+    return this.elevation(x,z,false)
   }
 
-  // PlaneGeometry splits each quad along the south-west to north-east diagonal.
-  // Interpolate the same triangle as the rendered ground, not the opposite diagonal.
-  height(x:number,z:number) {
-    const deck = this.deckAt(x,z)
-    if (deck !== undefined) return deck
-    const {cols, rows, spacing} = this.district.ground
-    const data = this.district.surface
+  // Interpolate the same triangle as PlaneGeometry. At a mixed shoreline,
+  // interpolate the two planes before choosing the upper one: interpolating
+  // max(ground, water) would let the walker float beyond the visible ice.
+  private elevation(x:number,z:number,walking:boolean) {
+    const {ground,surface,clearance,decks} = this.district
+    const {cols,rows,spacing} = ground
     const u = T.MathUtils.clamp(x/spacing + (cols-1)/2,0,cols-1)
     const v = T.MathUtils.clamp(z/spacing + (rows-1)/2,0,rows-1)
     const i = Math.min(Math.floor(u),cols-2), j = Math.min(Math.floor(v),rows-2)
     const a = u-i, b = v-j, p = j*cols+i
-    return a+b <= 1 ? data[p]*(1-a-b) + data[p+1]*a + data[p+cols]*b
-      : data[p+cols+1]*(a+b-1) + data[p+1]*(1-b) + data[p+cols]*(1-a)
+    const first = a+b<=1 ? p : p+cols+1, east = p+1, south = p+cols
+    const w = Math.abs(1-a-b), we = a+b<=1 ? a : 1-b, ws = a+b<=1 ? b : 1-a
+    const dry = clearance[first]*w + clearance[east]*we + clearance[south]*ws
+    const y = (surface[first]+Math.min(0,clearance[first]))*w
+      + (surface[east]+Math.min(0,clearance[east]))*we
+      + (surface[south]+Math.min(0,clearance[south]))*ws
+    const water = y-dry
+    let floor = dry>=0 ? y : walking ? -Infinity : water
+    for (const deck of decks) {
+      const top = deckHeight(deck,x,z)
+      if (top!==undefined && top>=water) floor = Math.max(floor,top)
+    }
+    return floor
   }
 
   private land(x:number,z:number) {
-    const {cols, rows, spacing} = this.district.ground
+    const {cols,rows,spacing} = this.district.ground
     const col = Math.round(x/spacing+(cols-1)/2), row = Math.round(z/spacing+(rows-1)/2)
     const point = {x,y:0,z}
-    for (let r=0; r<Math.max(cols,rows); r++) {
-      for (let dz=-r; dz<=r; dz++) for (let dx=-r; dx<=r; dx++) {
-        if (Math.max(Math.abs(dx),Math.abs(dz)) !== r) continue
-        const i = col+dx, j = row+dz
-        if (i<1 || j<1 || i>=cols-1 || j>=rows-1 || this.district.landing[j*cols+i] !== 1) continue
-        point.x = x+dx*spacing; point.z = z+dz*spacing
-        if (this.physics.intersectionWithShape(point,this.walker.rotation(),this.walker.shape,undefined,undefined,this.walker)) continue
-        this.target.set(point.x,this.height(point.x,point.z),point.z)
-        this.walker.setTranslation(point)
-        return
+    const rotation = this.walker.rotation()
+    // Try the exact saved position first, including narrow logs. If a thaw
+    // removed it, search just each ring's perimeter for a collision-free cell.
+    for (let r=-1; r<Math.max(cols,rows); r++) {
+      const radius = Math.max(0,r)
+      for (let dz=-radius; dz<=radius; dz++) {
+        const stride = Math.abs(dz)===radius ? 1 : radius*2
+        for (let dx=-radius; dx<=radius; dx+=stride) {
+          const i = col+dx, j = row+dz
+          if (i<1 || j<1 || i>=cols-1 || j>=rows-1) continue
+          const landing = this.district.landing[j*cols+i]
+          if (!landing || (r>=0 && landing===2)) continue
+          if (r>=0) {
+            point.x = (i-(cols-1)/2)*spacing
+            point.z = (j-(rows-1)/2)*spacing
+          }
+          const height = this.elevation(point.x,point.z,true)
+          if (height===-Infinity) continue
+          if (this.physics.intersectionWithShape(point,rotation,this.walker.shape,undefined,undefined,this.walker)) continue
+          this.target.set(point.x,height,point.z)
+          this.walker.setTranslation(point)
+          return
+        }
       }
     }
-    throw new Error('No walkable ground found')
+    // A fully inundated map has no safe landing.
+    this.switchTo('orbit')
+    this.target.set(x,this.height(x,z),z)
+  }
+
+  private crossesWater(x:number,z:number) {
+    if (this.elevation(x,z,true)===-Infinity) return true
+    const {cols,rows,spacing} = this.district.ground
+    const {x:fromX,z:fromZ} = this.target
+    const dx = x-fromX, dz = z-fromZ
+    const u = fromX/spacing+(cols-1)/2, v = fromZ/spacing+(rows-1)/2
+    // Signed depth is linear between triangle edges. Check each crossed
+    // vertical, horizontal and diagonal edge, even for long sprint steps.
+    for (let axis=0; axis<3; axis++) {
+      const start = axis===0 ? u : axis===1 ? v : u+v
+      const delta = (axis===0 ? dx : axis===1 ? dz : dx+dz)/spacing
+      const end = start+delta
+      for (let edge=Math.floor(Math.min(start,end))+1; edge<Math.max(start,end); edge++) {
+        const t = (edge-start)/delta
+        if (this.elevation(fromX+t*dx,fromZ+t*dz,true)===-Infinity) return true
+      }
+    }
+    return false
   }
 
   pose():Pose {
@@ -190,22 +231,23 @@ export class Navigation {
       this.controller.computeColliderMovement(this.walker,{x,y:0,z})
       const move = this.controller.computedMovement()
       x = move.x; z = move.z
-      // The collision mesh follows walls exactly. Only open water uses the
-      // coarser navigation grid, with traversable cells across road bridges.
-      const {cols, rows, spacing} = this.district.ground
-      const i = Math.round((p.x+x)/spacing+(cols-1)/2)
-      const j = Math.round((p.z+z)/spacing+(rows-1)/2)
-      if (this.district.landing[j*cols+i] === 2 && this.deckAt(p.x+x,p.z+z) === undefined) return
     }
     const edge = this.district.size/2 - 2
-    p.x = T.MathUtils.clamp(p.x+x,-edge,edge)
-    p.z = T.MathUtils.clamp(p.z+z,-edge,edge)
+    const nextX = T.MathUtils.clamp(p.x+x,-edge,edge)
+    const nextZ = T.MathUtils.clamp(p.z+z,-edge,edge)
+    if (this.mode==='walk' && this.crossesWater(nextX,nextZ)) return
+    p.x = nextX
+    p.z = nextZ
     if (this.mode === 'walk') this.walker.setTranslation({x:p.x,y:0,z:p.z})
     p.y = this.height(p.x,p.z)
     this.moved = true
   }
 
   update(dt:number) {
+    const {x,z} = this.target
+    const floor = this.elevation(x,z,this.mode==='walk')
+    if (floor===-Infinity) this.land(x,z)
+    else this.target.y = floor
     const keys = this.keys
     const right = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'))
     const back = Number(keys.has('KeyS') || keys.has('ArrowDown')) - Number(keys.has('KeyW') || keys.has('ArrowUp'))

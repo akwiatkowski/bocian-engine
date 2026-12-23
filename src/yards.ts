@@ -95,7 +95,7 @@ export function buildYards(world: World, land: Land, b: Batch): void {
     }
     if (!place(plan[0],side,true) && plan[0] !== border) place(border,side,true)
     for (let i=1; i<(home.plot ? plan.length : 2); i++) {
-      if (plan[i] === line && (b.derelict || b.season === 'winter')) continue
+      if (plan[i] === line && (b.derelict)) continue
       place(plan[i],i === 1 ? -side : side,false)
     }
 

@@ -41,7 +41,7 @@ const RUINS = [
 
 export const IRON = 0x383c3b
 export const STONE = 0x83786c
-export const SNOW = 0xf4f8ff
+
 export const GLASS = [0x47616d, 0x5b757b, 0x3c505d, 0x6b8184, 0x435963]
 
 function paint(colour: string | null, fallback: number) {
@@ -55,7 +55,6 @@ function paint(colour: string | null, fallback: number) {
 export interface Design {
   era: 'Prussian' | 'Postwar' | 'Contemporary'
   repair: 'original' | 'renovated' | 'weathered' | 'ruined'
-  snow: number
   scar: number
   church: boolean
   shop: boolean
@@ -144,9 +143,9 @@ export function design(building: Building, area: number, width: number, random: 
   if (roofShape === 'half-hipped') hip = 0.42
   // A signed fraction of the ridge marks the bay last retiled or lost to rot.
   const scar = (random() < 0.5 ? -1 : 1) * (0.08 + random() * 0.18)
-  const snow = (0.14 + random() * 0.2) / (1 + pitch * pitch)
+  
   return {
-    era, repair, scar, snow: b.season === 'winter' ? snow : 0,
+    era, repair, scar,
     church, shop, block, shed, workshop, house, timber, brick, floors, height, pitch, hip,
     shutters: house && !modern && !brick && !nordic && (model || random() < (old ? 0.78 : 0.38)),
     gableBeams: framed,

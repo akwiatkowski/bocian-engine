@@ -31,6 +31,7 @@ export interface World {
   trees: Ring
   grass: Ring[]
   farmland: Ring[]
+  crops?: (string | null)[]
   lamps: Ring
   barriers: { path: Ring; height: number; kind: string }[]
 }

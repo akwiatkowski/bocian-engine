@@ -1,17 +1,25 @@
 import { Euler, Matrix4, Vector3 } from 'three'
-import type { Season, Style } from './options'
+import type { Style } from './options'
+import type { Species, TreeSite } from './simulation/contracts'
 
 export type Vec = [number, number, number]
 // One small block per culling unit. Far scenery doesn't need individual draw calls per tree.
 export const TILE = 48
 export type Level = 0 | 1 | 2 | 3 | 4
 export type Canopy = 'leaves' | 'needles' | 'spruce'
-export type Shape = 'box' | 'blob' | 'cone' | 'window' | 'lamp' | 'pool' | 'face' | 'water' | 'pavement' | Canopy
+export type TreePart = Canopy | 'limb' | 'bud'
+export type Shape = 'box' | 'blob' | 'cone' | 'window' | 'lamp' | 'pool' | 'face' | 'water' | 'pavement' | TreePart
+  | 'garden' | 'pumpkin' | 'track' | 'rut'
+export interface Crown { id: number; fork: Vec }
+export enum Cover { Grass, Sedge, Reed, Flower, Fern, Lily, WaterFlower, Moss, Mushroom, Litter }
+export const COVER_STRIDE = 9
 export interface Tile {
   x: number
   z: number
   level: Level
   parts: Partial<Record<Shape, Float32Array>>
+  sites?: Partial<Record<TreePart, Float32Array>>
+  cover?: Float32Array
 }
 export interface Ground {
   heights: Float32Array
@@ -38,7 +46,12 @@ class Buffer {
   }
 }
 
-type Bucket = { x: number; z: number; level: Level; parts: Partial<Record<Shape, Buffer>> }
+type Bucket = {
+  x: number; z: number; level: Level
+  parts: Partial<Record<Shape, Buffer>>
+  sites?: Partial<Record<TreePart, Buffer>>
+  cover?: Buffer
+}
 const rotation = new Euler(0, 0, 0, 'YXZ')
 const matrix = new Matrix4()
 const up = new Vector3(0, 1, 0)
@@ -47,7 +60,8 @@ const along = new Vector3(), across = new Vector3(), normal = new Vector3()
 export class Batch {
   readonly derelict: boolean
   readonly chimneys: Vec[] = []
-  constructor(readonly season: Season, readonly style: Style) {
+  readonly trees: TreeSite[] = []
+  constructor(readonly style: Style) {
     this.derelict = style === 'Abandoned' || style === 'Rewilded'
   }
   level: Level = 0
@@ -55,7 +69,7 @@ export class Batch {
   private trunks = new Buffer()
   surface!: Ground
 
-  private part(x: number, z: number, shape: Shape) {
+  private bucket(x: number, z: number) {
     const i = Math.floor(x / TILE), j = Math.floor(z / TILE)
     // Pack signed tile indices and LOD into one integer; tiles are local to the cell.
     const id = (i * 65536 + j) * 5 + this.level
@@ -64,11 +78,35 @@ export class Batch {
       bucket = { x: (i + 0.5) * TILE, z: (j + 0.5) * TILE, level: this.level, parts: {} }
       this.buckets.set(id, bucket)
     }
-    return bucket.parts[shape] ??= new Buffer()
+    return bucket
   }
 
-  private instance(shape: Shape, x: number, y: number, z: number, w: number, h: number, d: number, color: number) {
-    const buf = this.part(x, z, shape)
+  tree(x: number, z: number, species: Species, height: number, radius: number, fork: Vec, offsetDays: number): Crown {
+    const id = this.trees.push({ x, z, species, height, radius, offsetDays }) - 1
+    return { id, fork }
+  }
+
+  // One pose per clump. The renderer reuses a single template for all its blades.
+  cover(kind: Cover, x: number, y: number, z: number, w: number, h: number, d: number, yaw: number, color: number) {
+    const buf = this.bucket(x, z).cover ??= new Buffer()
+    const n = buf.reserve(COVER_STRIDE), dst = buf.data
+    dst[n] = kind
+    dst[n+1] = x; dst[n+2] = y; dst[n+3] = z
+    dst[n+4] = w; dst[n+5] = h; dst[n+6] = d
+    dst[n+7] = yaw; dst[n+8] = color
+  }
+
+  private instance(shape: Shape, x: number, y: number, z: number, w: number, h: number, d: number, color: number, tree?: Crown) {
+    const bucket = this.bucket(x, z)
+    const buf = bucket.parts[shape] ??= new Buffer()
+    if (shape === 'limb' || shape === 'bud' || shape === 'spruce' || shape === 'needles' || shape === 'leaves') {
+      // Keep parts of a single crown in sync across tile, shape and LOD boundaries.
+      bucket.sites ??= {}
+      const site = bucket.sites[shape] ??= new Buffer()
+      const i = site.reserve(4)
+      site.data[i] = tree?.id ?? -1 // shrubs have no inspectable trunk
+      if (tree) site.data.set(tree.fork, i+1)
+    }
     // Three column vectors of the scaled rotation, translation, and one exact 24-bit RGB.
     const n = buf.reserve(13), dst = buf.data, m = matrix.elements
     dst[n] = m[0] * w; dst[n+1] = m[1] * w; dst[n+2] = m[2] * w
@@ -82,7 +120,7 @@ export class Batch {
     this.instance('box', x, y, z, w, h, d, color)
   }
 
-  beam(a: Vec, b: Vec, width: number, depth: number, color: number) {
+  beam(a: Vec, b: Vec, width: number, depth: number, color: number, tree?: Crown, shape:'box'|'rut'='box') {
     along.set(b[0]-a[0], b[1]-a[1], b[2]-a[2])
     const length = along.length()
     if (!length) return
@@ -91,17 +129,22 @@ export class Batch {
     else across.crossVectors(up, along).normalize()
     normal.crossVectors(along, across)
     matrix.makeBasis(across, normal, along)
-    this.instance('box', (a[0]+b[0])/2, (a[1]+b[1])/2, (a[2]+b[2])/2, width, depth, length, color)
+    this.instance(tree ? 'limb' : shape, (a[0]+b[0])/2, (a[1]+b[1])/2, (a[2]+b[2])/2, width, depth, length, color, tree)
   }
 
-  blob(x: number, y: number, z: number, rx: number, ry: number, rz: number, color: number, yaw = 0, shape: 'blob'|'leaves'|'needles' = 'blob') {
+  garden(x:number,y:number,z:number,rx:number,ry:number,rz:number,color:number,yaw=0) {
     matrix.makeRotationY(yaw)
-    this.instance(shape, x, y, z, rx, ry, rz, color)
+    this.instance('garden',x,y,z,rx,ry,rz,color)
   }
 
-  cone(x: number, y: number, z: number, radius: number, height: number, color: number, yaw = 0, shape: 'cone'|'spruce' = 'cone') {
+  blob(x: number, y: number, z: number, rx: number, ry: number, rz: number, color: number, yaw = 0, shape: 'blob'|'leaves'|'needles'|'bud'|'pumpkin'|'track' = 'blob', tree?: Crown) {
     matrix.makeRotationY(yaw)
-    this.instance(shape, x, y, z, radius, height, radius, color)
+    this.instance(shape, x, y, z, rx, ry, rz, color, tree)
+  }
+
+  cone(x: number, y: number, z: number, radius: number, height: number, color: number, yaw = 0, shape: 'cone'|'spruce' = 'cone', tree?: Crown) {
+    matrix.makeRotationY(yaw)
+    this.instance(shape, x, y, z, radius, height, radius, color, tree)
   }
 
   window(x: number, y: number, z: number, w: number, h: number, d: number, color: number, yaw = 0) {
@@ -121,7 +164,8 @@ export class Batch {
   }
 
   private triangle(shape: 'face' | 'water' | 'pavement', a: Vec, b: Vec, c: Vec, color: number) {
-    const buf = this.part((a[0]+b[0]+c[0])/3, (a[2]+b[2]+c[2])/3, shape)
+    const bucket = this.bucket((a[0]+b[0]+c[0])/3, (a[2]+b[2]+c[2])/3)
+    const buf = bucket.parts[shape] ??= new Buffer()
     const n = buf.reserve(10)
     buf.data.set(a, n); buf.data.set(b, n+3); buf.data.set(c, n+6)
     buf.data[n+9] = color
@@ -150,8 +194,16 @@ export class Batch {
 
   finish() {
     const tiles: Tile[] = []
-    for (const {x, z, level, parts} of this.buckets.values()) {
+    for (const {x, z, level, parts, sites, cover} of this.buckets.values()) {
       const tile: Tile = { x, z, level, parts: {} }
+      if (cover) tile.cover = cover.data.subarray(0, cover.length)
+      if (sites) {
+        tile.sites = {}
+        for (const key of Object.keys(sites) as TreePart[]) {
+          const buf = sites[key]!
+          tile.sites[key] = buf.data.subarray(0, buf.length)
+        }
+      }
       for (const key of Object.keys(parts) as Shape[]) {
         const buf = parts[key]!
         tile.parts[key] = buf.data.subarray(0, buf.length)

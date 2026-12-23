@@ -1,5 +1,4 @@
 import * as T from 'three/webgpu'
-import { attribute, positionLocal, time, vec3 } from 'three/tsl'
 import type { Canopy } from './batch'
 import { random } from './world'
 
@@ -9,14 +8,14 @@ const goldenAngle=Math.PI*(3-Math.sqrt(5))
 // the metres, aspect, azimuth and tint. Only the small branch templates live here.
 class Geometry {
   positions: number[] = []
-  colors: number[] = []
-  bend: number[] = []
+  // One attribute for light, flexibility and leaf-drop rank. WebGPU only
+  // guarantees eight vertex buffers including instance pose and climate data.
+  traits: number[] = []
   indices: number[] = []
 
   point(p:T.Vector3, light:number, flexibility:number) {
     this.positions.push(p.x,p.y,p.z)
-    this.colors.push(light,light,light)
-    return this.bend.push(flexibility)-1
+    return this.traits.push(light,flexibility,0)/3-1
   }
 
   // Triangular tapered branch, with a fixed base and a flexible tip.
@@ -24,7 +23,7 @@ class Geometry {
     const axis = to.clone().sub(from).normalize()
     const normal = new T.Vector3(-axis.z,0,axis.x).normalize()
     const p = new T.Vector3()
-    const first = this.bend.length
+    const first = this.positions.length/3
     for (let i=0;i<3;i++) {
       this.point(p.copy(from).addScaledVector(normal,radius),0.8,base)
       this.point(p.copy(to).addScaledVector(normal,radius*0.52),1,tip)
@@ -38,8 +37,7 @@ class Geometry {
     const geo = new T.BufferGeometry()
     geo.setIndex(this.indices)
     geo.setAttribute('position',new T.Float32BufferAttribute(this.positions,3))
-    geo.setAttribute('color',new T.Float32BufferAttribute(this.colors,3))
-    geo.setAttribute('flex',new T.Float32BufferAttribute(this.bend,1))
+    geo.setAttribute('traits',new T.Float32BufferAttribute(this.traits,3))
     geo.computeVertexNormals()
     return geo
   }
@@ -123,7 +121,7 @@ export function branchGeometry(kind:Canopy) {
     const reach=Math.sqrt(1-height*height)*(0.78+rand()*0.24)
     const axis=new T.Vector3(Math.cos(a),0,Math.sin(a))
     const across=new T.Vector3(-axis.z,0,axis.x)
-    const base=new T.Vector3(0,-0.22,0)
+    const base=new T.Vector3()
     const end=axis.clone().multiplyScalar(reach).setY(height)
     const fork=base.clone().lerp(end,0.56)
     fork.y-=0.08
@@ -160,20 +158,12 @@ export function branchGeometry(kind:Canopy) {
       }
     }
   }
-  return { leaves:foliage.finish(), branches:wood.finish() }
-}
-
-export function crownMaterial(wind:boolean, wood:boolean) {
-  const params={side:T.DoubleSide, vertexColors:true, color:wood ? 0x614431 : 0xffffff}
-  if (!wind) return new T.MeshLambertMaterial(params)
-  const material=new T.MeshLambertNodeMaterial(params)
-  // positionLocal already includes the instance matrix. Neighbouring crowns see
-  // the same gust in world space. Flex is zero where the branch meets the trunk.
-  const flex=attribute('flex','float')
-  const phase=positionLocal.x.mul(0.43).add(positionLocal.z.mul(0.24))
-  const breeze=phase.add(time.mul(1.7)).sin().mul(0.094)
-  const flutter=phase.mul(13).sub(time.mul(5.2)).sin().mul(0.022).mul(flex)
-  const sweep=breeze.add(flutter).mul(flex)
-  material.positionNode=positionLocal.add(vec3(sweep,sweep.mul(0.27),sweep.mul(0.41)))
-  return material
+  const leaves = foliage.finish()
+  // All four vertices of a leaf flush and drop together.
+  const traits = leaves.getAttribute('traits')
+  for (let i=0; i<traits.count; i+=4) {
+    const rank = 0.001 + rand()*0.998
+    for (let j=i; j<i+4; j++) traits.setZ(j,rank)
+  }
+  return { leaves, branches:wood.finish() }
 }

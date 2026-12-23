@@ -1,53 +1,49 @@
-import type { Batch } from './batch'
-import { Grid, Zone } from './land/grid'
-import type { Land } from './terrain'
-import { random, type World } from './world'
+import { Grid, Zone, clamp } from './land/grid'
+import type { Deck } from './terrain'
+import type { Ground } from './batch'
 
-// The same survey underlies every season. These are illustrative cover colours,
-// not changes to land use. Surface depths below are in metres.
-const SPRING = 0x92be5b, STUBBLE = 0xcd9a4f, LEAVES = 0x965435
-const SNOW = 0xf6f8fa, SHADE = 0xa2b4c6, SLUSH = 0x9a968e
-const ICE = 0x98c0cf
+export const FLOOD_BAND = 10 // m beyond surveyed shore, outer margin buried at least 0.75 m
 
-export function seasonalGround(b:Batch, zone:Land['zone'], x:number, z:number, flags:number, tone:number) {
-  const forest = flags & Zone.Forest
-  if (b.season==='spring') return {color:SPRING, weight:forest ? 0.12 : 0.26, depth:0}
-  if (b.season==='autumn') return {color:forest ? LEAVES : STUBBLE, weight:forest ? 0.54 : 0.37, depth:0}
-  // Snow accumulates in wind shadows. Clear passage along traffic corridors,
-  // taper the edge of each bank, and keep understorey darker than open snow.
-  const ploughed = Zone.Rail | Zone.Road | Zone.Building
-  if (flags & ploughed) return {color:SLUSH,weight:0.65,depth:0}
-  const shelter = (zone(x-3,z-1) | zone(x-1,z-3)) & ploughed
-  const depth = forest ? 0.05 : shelter ? 0.19 : 0.09
-  return {color:forest ? SHADE : SNOW, weight:forest ? 0.62+0.19*tone : 0.85+0.14*tone, depth:depth*(0.6+tone)}
+// Model B visual thresholds (metres), not real-world ice safety guidance.
+// Shallow bays close first. Current keeps the river core open except after
+// an exceptionally cold, snowy spell, even where it crosses a frozen lake.
+export function iceFreeboard(lake:number, depth:number, thickness:number, snow:number, grain:number) {
+  const threshold = lake ? 0.07 + 0.04*clamp(depth/2) : 0.24 + 0.08*clamp(depth/0.55)
+  if (!lake && depth > 0.22 && snow < 0.36) return 0
+  if (thickness < threshold + grain*0.01) return 0
+  return 0.025 + thickness*0.1 + Math.min(0.17,snow*0.35)
 }
 
-// Still ponds freeze before running water. Leave a channel open wherever the
-// extractor maps a stream, including its passage through a lake. Use exactly
-// the same mask for collision and rendering, so ice is a readable shortcut.
-export function frozenWater(world:World,grid:Grid,shore:Float32Array) {
-  const ice = new Uint8Array(grid.length)
-  for (const ring of world.water) {
-    grid.fill(ring,i=> { if (shore[i]<0) ice[i]=1 })
-    grid.stroke(ring,grid.step*1.5,i=> { if (shore[i]<0) ice[i]=1 },true)
-  }
-  for (const {path,width} of world.waterways) grid.stroke(path,Math.max(grid.step,width/2),i=> {ice[i]=0})
-  return ice
+// Snow settles between trees, piles against structures and is pushed off roads.
+export function snowDepth(zones:Uint8Array, i:number, cols:number, snow:number, grain:number) {
+  if (!snow) return 0
+  const flags = zones[i]
+  if (flags & (Zone.Road | Zone.Rail)) return Math.min(0.025, snow*0.08)
+  if (flags & Zone.Building) return 0
+  const adjacent = zones[i-cols] | zones[i+cols] | (i%cols ? zones[i-1] : 0) | ((i+1)%cols ? zones[i+1] : 0)
+  const bank = adjacent & (Zone.Road | Zone.Building | Zone.Rail)
+  const drift = bank ? 1.55 : flags & Zone.Forest ? 0.58 : 1
+  return Math.min(1.35, snow*drift*(0.78+0.44*grain))
 }
 
-export function iceSheet(b:Batch,grid:Grid,level:Float32Array,ice:Uint8Array) {
-  const {step,cols,rows}=grid
-  const rng=random(12964)
-  b.level=0
-  for (let j=0;j<rows;j++) for (let i=0;i<cols;i++) {
-    const k=j*cols+i
-    if (!ice[k]) continue
-    const x=i*step-grid.halfWidth, z=j*step-grid.halfDepth
-    const h=level[k]+0.052
-    const a=step/2
-    // Frost mottling and short fracture lines distinguish ice from blue channels.
-    const frost=Math.sin(x/6)+Math.cos(z/7)+rng()
-    b.quad([x-a,h,z-a],[x-a,h,z+a],[x+a,h,z+a],[x+a,h,z-a],frost>1.3 ? 0xc3dae1 : frost<0 ? 0x88afc2 : ICE)
-    if (rng()<0.055) b.tri([x-a,h+0.01,z],[x+a,h+0.01,z+0.47],[x,h+0.01,z+0.18],0xe8f2f5)
+// Both navigation and the rasterised landing mask use the actual spans rather
+// than the wider exclusion zones used to keep vegetation away from paths.
+export function deckHeight({start:[ax,az],end:[bx,bz],halfWidth,y,endY=y}:Deck, x:number, z:number) {
+  const dx=bx-ax, dz=bz-az
+  const t=((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz)
+  if (t<0 || t>1 || (x-ax-t*dx)**2 + (z-az-t*dz)**2 > halfWidth**2) return
+  return y + t*(endY-y)
+}
+
+export function deckSamples({cols,rows,spacing}:Ground, decks:Deck[]) {
+  const grid = new Grid(cols,rows,spacing)
+  const samples = new Map<number,number>()
+  for (const deck of decks) {
+    grid.stroke([deck.start,deck.end],deck.halfWidth,i=>{
+      const x = i%cols*spacing-grid.halfWidth, z = Math.floor(i/cols)*spacing-grid.halfDepth
+      const y = deckHeight(deck,x,z)
+      if (y!==undefined && y>(samples.get(i) ?? -Infinity)) samples.set(i,y)
+    })
   }
+  return samples
 }

@@ -10,17 +10,97 @@
 <body>
   <canvas aria-label="3D landscape. Drag to look around. WASD to move."></canvas>
   <div id="loading" role="status"><img src="./stork.svg" alt=""><strong>Bocian</strong><span>Growing the landscape…</span></div>
+  <dialog><form method="dialog"><button aria-label="Close">×</button></form><h2>Explore the landscape</h2>
+    <dl>
+      <dt>Move / run</dt><dd>W A S D · Shift</dd><dt>Look around</dt><dd>Drag · Q / E</dd>
+      <dt>Pan overhead</dt><dd>Right drag</dd><dt>Zoom</dt><dd>Scroll</dd>
+      <dt>Orbit / Iso / Walk</dt><dd>O / I / F</dd><dt>Lock mouse on foot</dt><dd>Double click</dd>
+      <dt>Release mouse / close panel</dt><dd>Esc</dd><dt>Day / Dusk / Night</dt><dd>1 / 2 / 3</dd>
+      <dt>Time &amp; weather</dt><dd>C</dd><dt>Play / pause</dt><dd>Space</dd>
+      <dt>Previous / next day</dt><dd>[ / ]</dd><dt>Rain / natural weather</dt><dd>R</dd>
+      <dt>Inspect landscape</dt><dd>M</dd><dt>Move map sample</dt><dd>Arrow keys</dd>
+      <dt>Graphics</dt><dd>G</dd><dt>Frame rate</dt><dd>P</dd><dt>Hide controls</dt><dd>H</dd>
+    </dl>
+    <label>Open another render3d scene<input type="file" accept=".json,.gz"></label>
+  </dialog>
   <main hidden>
     <header>
       <div id="title"><img src="./stork.svg" alt=""><div><small>BOCIAN</small><h1></h1></div></div>
-      <button class="panel" id="wet" aria-label="Wet weather" aria-pressed="false" title="Wet roads and ground mist · R"><svg viewBox="0 0 24 24"><path d="M12 2C10 6 5 10 5 15a7 7 0 0 0 14 0c0-5-5-9-7-13Z"/><path d="M9 15a3 3 0 0 0 3 3"/></svg></button>
+      <button class="panel" id="wet" aria-label="Wet weather" aria-pressed="false" title="Rain / natural weather · R"><svg viewBox="0 0 24 24"><path d="M12 2C10 6 5 10 5 15a7 7 0 0 0 14 0c0-5-5-9-7-13Z"/><path d="M9 15a3 3 0 0 0 3 3"/></svg></button>
       <nav class="panel" id="light" aria-label="Lighting">
         <button aria-label="Day" title="Day · 1" aria-pressed="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
         <button aria-label="Dusk" title="Dusk · 2"><svg viewBox="0 0 24 24"><path d="M2 16h20M6 20h12M7 16a5 5 0 0 1 10 0M12 4v3M4 8l2 2m14-2-2 2"/></svg></button>
         <button aria-label="Night" title="Night · 3"><svg viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z"/><path d="M17 3v6m-3-3h6"/></svg></button>
+        <button aria-label="Follow simulation clock" title="Follow simulation clock"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg></button>
       </nav>
     </header>
-    <div id="panorama" class="panel"></div>
+    <div id="panorama" class="panel">
+      <select aria-label="Season" id="season" title="Jump to season"></select>
+      <select aria-label="Style" id="style" title="Landscape style"></select>
+    </div>
+    <section id="simulation" aria-label="Simulation">
+      <div class="panel" id="clock">
+        <button id="play" aria-label="Play simulation" title="Play simulation · Space">
+          <svg viewBox="0 0 24 24"><path id="play-icon" d="M7 4v16l13-8Z"/></svg>
+        </button>
+        <button id="climate" aria-expanded="false" aria-controls="timeline" title="Time &amp; weather · C">
+          <span><time id="stamp"></time><span id="conditions"></span></span>
+          <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <button id="inspect" aria-expanded="false" aria-controls="inspector" title="Inspect landscape · M">
+          <svg viewBox="0 0 24 24"><path d="m2 5 6-2 8 3 6-2v15l-6 2-8-3-6 2zM8 3v15M16 6v15"/></svg>Inspect
+        </button>
+      </div>
+      <div class="panel sheet" id="timeline" hidden>
+        <div class="line"><h2>Time &amp; weather</h2><button class="close" aria-label="Close time and weather">×</button></div>
+        <div class="line">
+          <input type="date" id="date" min="2026-01-01" max="2125-12-31" required aria-label="Simulation date">
+          <select id="hour" aria-label="Hour"></select>
+          <select id="speed" aria-label="Playback speed" title="Simulated time per real second">
+            <option value="1">1 h/s</option><option value="6">6 h/s</option><option value="24">1 d/s</option>
+            <option value="168">7 d/s</option><option value="720">30 d/s</option>
+          </select>
+        </div>
+        <input type="range" min="0" max="364" id="year-track" aria-label="Day of year">
+        <div id="months" aria-hidden="true"><span>Jan</span><span>Apr</span><span>Jul</span><span>Oct</span><span>Dec</span></div>
+        <div class="line" id="jumps">
+          <button data-hours="-720">−30 d</button><button data-hours="-24">−1 d</button>
+          <button data-hours="24">+1 d</button><button data-hours="720">+30 d</button>
+        </div>
+        <div class="line">
+          <label for="scenario">Weather</label><select id="scenario"></select>
+          <button id="auto-fog" aria-pressed="true" title="Use simulated fog">Auto fog</button>
+        </div>
+        <div class="line">
+          <label for="fog">Fog</label><input id="fog" type="range" min="0" max="100">
+          <span id="fog-value"></span>
+        </div>
+        <p id="episode"></p>
+        <button id="reset-weather">Clear weather history</button>
+        <dl id="weather-values" class="readings"></dl>
+        <details>
+          <summary>Weather memory</summary>
+          <dl id="memory-values" class="readings"></dl>
+          <p>Seek to replay recorded weather. Changing weather after rewinding replaces later events. A lead-in cannot overwrite the start of the previous event. Years have 365 days, without 29 February.</p>
+        </details>
+      </div>
+      <div class="panel sheet" id="inspector" hidden>
+        <div class="line"><h2>Inspect landscape</h2><button class="close" aria-label="Close inspector">×</button></div>
+        <div class="line">
+          <select id="layer" aria-label="Map layer"></select>
+          <select id="map-zoom" aria-label="Map zoom"><option value="1">1×</option><option value="3">3×</option><option value="8">8×</option></select>
+        </div>
+        <p id="map-help">Click the map or landscape to sample a site. On the map, use arrows to move and Enter to pick a tree.</p>
+        <div id="site"></div>
+        <div id="chart">
+          <canvas id="map" width="420" height="420" tabindex="0" aria-label="Environmental map" aria-describedby="map-help"></canvas>
+          <span id="point"></span><span id="north">N ↑</span><span id="scale"></span>
+        </div>
+        <div id="legend"></div>
+        <div id="plant"></div>
+        <dl class="readings" id="local-values"></dl>
+      </div>
+    </section>
     <div id="dock">
       <nav id="places" class="panel" aria-label="Landmarks"></nav>
       <nav id="modes" class="panel" aria-label="Camera">
@@ -38,10 +118,6 @@
     <output id="stats" hidden></output>
     <footer><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · SRTM · GUGiK</footer>
   </main>
-  <dialog><form method="dialog"><button aria-label="Close">×</button></form><h2>Explore the landscape</h2>
-    <dl><dt>Move / run</dt><dd>W A S D · Shift</dd><dt>Look around</dt><dd>Drag · Q / E</dd><dt>Pan overhead</dt><dd>Right drag</dd><dt>Zoom</dt><dd>Scroll</dd><dt>Orbit / Iso / Walk</dt><dd>O / I / F</dd><dt>Lock mouse on foot</dt><dd>Double click</dd><dt>Release mouse</dt><dd>Esc</dd><dt>Day / Dusk / Night</dt><dd>1 / 2 / 3</dd><dt>Frame rate</dt><dd>P</dd><dt>Hide controls</dt><dd>H</dd></dl>
-    <label>Open another render3d scene<input type="file" accept=".json,.gz"></label>
-  </dialog>
   <dialog id="graphics" aria-labelledby="gfx-title">
     <form method="dialog"><button aria-label="Close settings">×</button></form>
     <h2 id="gfx-title">Graphics</h2>

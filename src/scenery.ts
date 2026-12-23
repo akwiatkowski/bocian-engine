@@ -1,11 +1,15 @@
 import * as T from 'three/webgpu'
 import { instanceIndex, time, uniform, vec3 } from 'three/tsl'
-import { TILE, type Ground, type Shape, type Tile } from './batch'
+import { TILE, type Shape, type Tile } from './batch'
 import type { District } from './generate'
 import { horizon } from './horizon'
 import { reflection } from './reflection'
-import { foliage, type Stand } from './foliage'
+import { vegetation, type Stand } from './foliage'
 import type { Quality } from './quality'
+import { surfaces } from './surfaces'
+import { agriculture } from './fields'
+import { exposure } from './exposure'
+import type { WorldState } from './simulation/contracts'
 
 // One upload per RGB value, including the sRGB -> linear colour conversion.
 const colors = new Map<number,T.Color>()
@@ -45,37 +49,9 @@ function instances(data: Float32Array, geo: T.BufferGeometry, mat: T.Material) {
   return mesh
 }
 
-// Shared edge samples keep adjacent terrain patches watertight. Smaller patches
-// let first-person cameras skip everything outside the frustum, including underfoot.
-function terrain(scene: T.Scene, {cols, rows, spacing, heights, colors}: Ground) {
-  const material = new T.MeshLambertMaterial({vertexColors:true})
-  const patch = 64 // cells; at 2 m/sample one patch covers a few streets
-  for (let z=0; z<rows-1; z+=patch) {
-    for (let x=0; x<cols-1; x+=patch) {
-      const w = Math.min(cols-1-x,patch), h = Math.min(rows-1-z,patch)
-      const geo = new T.PlaneGeometry(w*spacing,h*spacing,w,h).rotateX(-Math.PI/2)
-      const pos = geo.getAttribute('position')
-      const rgb = new Float32Array(pos.count*3)
-      for (let j=0, p=0; j<=h; j++) {
-        for (let i=0; i<=w; i++, p++) {
-          const idx = (z+j)*cols + x+i
-          pos.setY(p,heights[idx])
-          pigment(colors[idx]).toArray(rgb,p*3)
-        }
-      }
-      geo.setAttribute('color',new T.BufferAttribute(rgb,3))
-      geo.computeVertexNormals()
-      const mesh = new T.Mesh(geo,material)
-      mesh.position.set((x+(w-cols+1)/2)*spacing,0,(z+(h-rows+1)/2)*spacing)
-      mesh.receiveShadow = true
-      scene.add(mesh)
-    }
-  }
-}
-
-export function scenery(scene: T.Scene, district: District) {
-  terrain(scene,district.ground)
-  scene.add(horizon(district))
+export function scenery(scene: T.Scene, district: District, initial:WorldState) {
+  const climate = exposure(initial.environment)
+  scene.add(new T.Mesh(horizon(district),climate.finish))
   const box = new T.BoxGeometry()
   const pool = new T.CircleGeometry(1,16).rotateX(-Math.PI/2)
   const fade = new Float32Array(pool.attributes.position.count*3)
@@ -83,26 +59,26 @@ export function scenery(scene: T.Scene, district: District) {
   pool.setAttribute('color',new T.BufferAttribute(fade,3))
   const blob=new T.IcosahedronGeometry(), cone=new T.ConeGeometry(1,1,6).toNonIndexed()
   cone.computeVertexNormals()
-  const primitives = { box, window:box, lamp:box, pool, blob, cone, leaves:blob, needles:blob, spruce:cone }
+  const primitives = { box, window:box, lamp:box, pool, blob, cone, leaves:blob, needles:blob, spruce:cone,
+    limb:box, bud:blob, garden:blob, pumpkin:blob, track:blob, rut:box }
   const lamp = new T.MeshLambertMaterial({emissive:0xffae51,emissiveIntensity:0})
   const pane = new T.MeshStandardNodeMaterial({roughness:0.38})
   const twilight = uniform(0)
-  // Stagger the windows over a minute. Only the occupied subset is emissive;
-  // switching takes a fraction of a second and never affects street lamps.
+  // Stagger the windows over a minute. Only the occupied subset is emissive.
   const room = instanceIndex.toFloat().mul(2.39996)
   const phase = time.mul(room.sin().mul(0.026).add(0.105)).add(room)
   const occupied = phase.sin().smoothstep(-0.74,-0.68)
   pane.emissiveNode = vec3(1,0.42,0.095).mul(occupied).mul(twilight)
   const spill = new T.MeshBasicMaterial({vertexColors:true,transparent:true,blending:T.AdditiveBlending,depthWrite:false,fog:false})
   const matte = new T.MeshLambertMaterial()
-  const surface = new T.MeshLambertMaterial({side:T.DoubleSide, vertexColors:true})
-  const lake = new T.MeshPhongMaterial({side:T.DoubleSide, vertexColors:true,shininess:54,specular:0x82b7c8})
+  const lake = new T.MeshPhongNodeMaterial({side:T.DoubleSide, vertexColors:true,shininess:54,specular:0x82b7c8})
   const pavement = new T.MeshPhongMaterial({side:T.DoubleSide,vertexColors:true,shininess:27})
-  const materials = {box:matte, cone:matte, blob:matte, face:surface, water:lake, pavement, window:pane,
-    lamp, pool:spill, leaves:matte, needles:matte, spruce:matte}
+  const materials = {box:climate.solid, cone:climate.solid, blob:climate.solid, face:climate.finish, water:lake, pavement, window:pane,
+    lamp, pool:spill, leaves:matte, needles:matte, spruce:matte, limb:matte, bud:matte,
+    garden:climate.garden, pumpkin:climate.pumpkin, track:climate.track, rut:climate.rut}
   const stands: Stand[] = []
   const water: T.Mesh[] = []
-  const tiles = district.tiles.map(({x,z,level,parts}: Tile) => {
+  const tiles = district.tiles.map(({x,z,level,parts,sites}: Tile) => {
     const group = new T.Group()
     for (const shape of Object.keys(parts) as Shape[]) {
       const data = parts[shape]!, material = materials[shape]
@@ -111,8 +87,8 @@ export function scenery(scene: T.Scene, district: District) {
       mesh.castShadow = shape !== 'water' && shape !== 'pool' && shape !== 'window'
       mesh.receiveShadow = shape !== 'pool'
       if (shape === 'water') water.push(mesh)
-      if (mesh instanceof T.InstancedMesh && (shape==='leaves' || shape==='needles' || shape==='spruce')) {
-        stands.push({shape,x,z,mesh})
+      if (mesh instanceof T.InstancedMesh && (shape==='leaves' || shape==='needles' || shape==='spruce' || shape==='limb' || shape==='bud')) {
+        stands.push({shape,x,z,mesh,sites:sites![shape]!})
       }
       group.add(mesh)
     }
@@ -120,19 +96,24 @@ export function scenery(scene: T.Scene, district: District) {
     return {x,z,level,group}
   })
   const reflect = reflection(scene,water)
-  const canopy = foliage(scene,stands)
+  const canopy = vegetation(scene,stands,district)
+  const crops = agriculture(scene,district)
+  const ground = surfaces(scene,district,pavement,water)
   district.tiles.length = 0
   colors.clear()
-  // Include half a tile's diagonal in the LOD budget to preserve nearby detail
-  // when the eye crosses a tile border. Layers are authored as additions, not duplicates.
+  // Publish walkability before Navigation samples the scene, even on a seek
+  // with a stationary camera. Never recompute the ground on camera motion.
+  function environment(state:WorldState) {
+    ground(state)
+    climate.update(state)
+  }
   const margin = TILE / Math.SQRT2
   const near = 55 + margin, middle = 145 + margin
-  return (camera:T.Camera, eye:T.Vector3, altitude:number, night:number, wet:boolean, quality:Quality) => {
-    reflect(eye,quality.reflections)
-    canopy(camera,eye,altitude,quality)
-    // Smooth wet asphalt catches the sun and the specular streak under each lamp.
-    pavement.color.setHex(wet ? 0x919ba4 : 0xffffff)
-    pavement.specular.setHex(wet ? 0xacbdcf : 0x101010)
+  function detail(camera:T.Camera, eye:T.Vector3, altitude:number, night:number, state:WorldState, quality:Quality) {
+    reflect(eye,quality.reflections,state)
+    canopy(camera,eye,altitude,quality,state)
+    crops(state,camera.position)
+    climate.light.value = (1-night*0.8)*(0.78-0.18*state.weather.cloud)
     twilight.value = night*3.1
     lamp.emissiveIntensity = night*3.5
     spill.visible = night > 0
@@ -143,4 +124,5 @@ export function scenery(scene: T.Scene, district: District) {
         || (level === 3 && d >= middle*middle) || (level === 4 && d >= near*near && d < middle*middle)
     }
   }
+  return {environment,detail}
 }

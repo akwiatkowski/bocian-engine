@@ -1,10 +1,12 @@
-import type { Batch, Vec } from './batch'
+import { Cover, type Batch, type Crown, type Vec } from './batch'
+import type { Species as Plant } from './simulation/contracts'
 import { Zone, type Land } from './terrain'
 import { inside, random, type World } from './world'
 
 type Random = () => number
 type Foliage = [shade: number, leaf: number, sun: number]
 interface Species {
+  kind: Plant
   height: number
   spread: number
   crown: number
@@ -15,26 +17,32 @@ interface Species {
 
 // Height in metres; spread, crown depth and trunk radius relative to height.
 const SPRUCE: Species = {
+  kind: 'spruce',
   height: 17, spread: 0.16, crown: 0.72, girth: 0.017, bark: 0x614737,
   foliage: [[0x20473a, 0x33644c, 0x578155], [0x254942, 0x376859, 0x59866a], [0x284a31, 0x436d41, 0x74964d]],
 }
 const PINE: Species = {
+  kind: 'pine',
   height: 19, spread: 0.175, crown: 0.37, girth: 0.016, bark: 0x805740,
   foliage: [[0x2d523d, 0x49764d, 0x719650], [0x285248, 0x417560, 0x639868], [0x345935, 0x577942, 0x889f52]],
 }
 const BIRCH: Species = {
+  kind: 'birch',
   height: 14, spread: 0.175, crown: 0.6, girth: 0.012, bark: 0xd9d3ba,
   foliage: [[0x50703b, 0x81a346, 0xb9c75a], [0x486f36, 0x739c43, 0xa6be51]],
 }
 const OAK: Species = {
+  kind: 'oak',
   height: 13, spread: 0.315, crown: 0.64, girth: 0.028, bark: 0x604735,
   foliage: [[0x36592d, 0x577f32, 0x88aa42], [0x536434, 0x798735, 0xabb550], [0x355f3f, 0x558743, 0x84a848]],
 }
 const ALDER: Species = {
+  kind: 'alder',
   height: 10, spread: 0.27, crown: 0.62, girth: 0.021, bark: 0x56493a,
   foliage: [[0x315b40, 0x52824c, 0x89a958], [0x426644, 0x6a9251, 0x9ab361]],
 }
 const FRUIT: Species = {
+  kind: 'fruit',
   height: 8, spread: 0.37, crown: 0.59, girth: 0.03, bark: 0x644232,
   foliage: [[0x47632e, 0x72933b, 0xadc754], [0x3e6036, 0x618f49, 0x96b657]],
 }
@@ -52,8 +60,6 @@ const AUTUMN: Foliage[] = [
   [0x904123, 0xd35926, 0xfa9844], [0x805120, 0xc98b23, 0xffcb45], [0x73312b, 0xb6392a, 0xee6342],
   [0x735427, 0xad6d2e, 0xde994b], [0x60622a, 0x989131, 0xd3b43b],
 ]
-const BLOSSOM: Foliage[] = [[0xad6972, 0xefabbb, 0xffe6e2], [0x959b56, 0xffdfd1, 0xfff9ea]]
-const BUDS: Foliage[] = [[0x628139, 0x97be4a, 0xcfdf66], [0x507e3d, 0x83b547, 0xb1d872]]
 const TOY_LEAVES: Foliage[] = [[0x319c60, 0x71cf49, 0xc7ef51], [0x219978, 0x34ce87, 0x94ec72]]
 const TOY_NEEDLES: Foliage = [0x14625d, 0x109780, 0x3acd92]
 const FIR: Foliage = [0x163b39, 0x28554f, 0x537d70]
@@ -62,10 +68,8 @@ const WARM_LEAVES: Foliage = [0x596228, 0x91963e, 0xc4bc58]
 const GRASS = [0x799439, 0x95a848, 0xb0af54, 0xcbb269]
 const SEDGE = [0x647c38, 0x8c9f47, 0xa8af55, 0xc1aa62]
 const BRACKEN = [0x47692d, 0x607e35, 0x87963f]
-const STRAW = [0x87623a, 0xbf8741, 0xd1a75b, 0xc4b578]
 const BLOOMS = [0xffedb5, 0xffc635, 0xe7633e, 0x998ad3, 0xfaf2d6]
 const STONE = [0x847f71, 0x989082, 0x6b7066, 0x827867]
-const SNOW = 0xf4f8ff
 const TAU = Math.PI * 2
 const BLOCKED = Zone.Road | Zone.Building | Zone.Rail | Zone.Water
 const WET = Zone.Marsh | Zone.Shore
@@ -222,13 +226,7 @@ function pick<T>(colors: T[], rand: Random) {
 
 function foliage(b: Batch, species: Species, rand: Random) {
   const evergreen = species === SPRUCE || species === PINE
-  if (!evergreen) {
-    if (b.season === 'autumn') return species === BIRCH ? AUTUMN[1] : pick(AUTUMN, rand)
-    if (b.season === 'spring' && species === FRUIT) return pick(BLOSSOM, rand)
-    if (b.style === 'Diorama') return pick(TOY_LEAVES, rand)
-    if (b.season === 'spring') return pick(BUDS, rand)
-  }
-  if (b.style === 'Diorama') return TOY_NEEDLES
+  if (b.style === 'Diorama') return evergreen ? TOY_NEEDLES : pick(TOY_LEAVES, rand)
   if (b.style === 'Nordic' && species === SPRUCE && rand() < 0.75) return FIR
   if (b.style === 'Abandoned' && rand() < 0.72) return OLD_WOOD
   if (b.style === 'Heritage' && !evergreen && rand() < 0.63) return WARM_LEAVES
@@ -285,20 +283,20 @@ function growTree(b: Batch, land: Land, x: number, y: number, z: number, species
   } else if (species === PINE) {
     b.beam(knee, [knee[0] - dz * radius * 0.45, knee[1] - 0.34, knee[2] + dx * radius * 0.45], trunk * 0.41, trunk * 0.42, bark)
   }
-  if (species === SPRUCE) spruce(b, top, crown, radius, yaw, rand)
-  else spreadingCrown(b, top, species, crown, radius, yaw, trunk, rand)
+  const tree = b.tree(x, z, species.kind, height, radius, top, Math.floor(rand() * 13) - 6)
+  if (species === SPRUCE) spruce(b, tree, crown, radius, yaw, rand)
+  else spreadingCrown(b, tree, species, crown, radius, yaw, trunk, rand)
 }
 
-function spruce(b: Batch, top: Vec, crown: number, radius: number, yaw: number, rand: Random) {
-  const [x, y, z] = top
+function spruce(b: Batch, tree: Crown, crown: number, radius: number, yaw: number, rand: Random) {
+  const [x, y, z] = tree.fork
   const [shade, leaf, sun] = foliage(b, SPRUCE, rand)
-  const snow = b.season === 'winter'
   const toy = b.style === 'Diorama'
   b.level = 0
-  b.cone(x, y + crown * 0.22, z, radius * 0.94, crown * 0.59, shade, yaw, 'spruce')
-  b.cone(x, y + crown * 0.47, z, radius * 0.76, crown * 0.55, leaf, yaw + 0.7, 'spruce')
-  b.cone(x, y + crown * 0.64, z, radius * 0.46, crown * 0.44, snow ? SNOW : sun, yaw, 'spruce')
-  if (snow) b.cone(x, y + crown * 0.52, z, radius * 0.72, crown * 0.47, 0xcbdde7, yaw + 0.7)
+  b.beam(tree.fork, [x, y + crown * 0.72, z], radius * 0.08, radius * 0.08, SPRUCE.bark, tree)
+  b.cone(x, y + crown * 0.22, z, radius * 0.94, crown * 0.59, shade, yaw, 'spruce', tree)
+  b.cone(x, y + crown * 0.47, z, radius * 0.76, crown * 0.55, leaf, yaw + 0.7, 'spruce', tree)
+  b.cone(x, y + crown * 0.64, z, radius * 0.46, crown * 0.44, sun, yaw, 'spruce', tree)
   // A spiral of drooping fans interrupts the straight cone skirts.
   for (let i = 0; i < (toy ? 2 : 5); i++) {
     const angle = yaw + i * 2.4
@@ -307,29 +305,26 @@ function spruce(b: Batch, top: Vec, crown: number, radius: number, yaw: number, 
     const u = x + Math.cos(angle) * reach, v = z + Math.sin(angle) * reach
     const h = y + crown * (i * 0.08 - 0.09 + rand() * 0.07)
     b.level = i < 2 ? 0 : 1
-    b.blob(u, h, v, size * 0.63, size * 0.31, size * 0.44, i < 2 ? shade : leaf, -angle, 'needles')
-    if (snow) b.blob(u, h + size * 0.2, v, size * 0.59, size * 0.23, size * 0.4, SNOW, -angle)
+    b.blob(u, h, v, size * 0.63, size * 0.31, size * 0.44, i < 2 ? shade : leaf, -angle, 'needles', tree)
     if (i < 2) {
       b.level = 1
-      b.beam(top, [u, h, v], size * 0.05, size * 0.05, SPRUCE.bark)
+      b.beam(tree.fork, [u, h, v], size * 0.05, size * 0.05, SPRUCE.bark, tree)
     }
   }
 }
 
-function spreadingCrown(b: Batch, top: Vec, species: Species, crown: number, radius: number, yaw: number, trunk: number, rand: Random) {
+function spreadingCrown(b: Batch, tree: Crown, species: Species, crown: number, radius: number, yaw: number, trunk: number, rand: Random) {
+  const top = tree.fork
   const [x, y, z] = top
   const pine = species === PINE
   const kind = pine ? 'needles' : 'leaves'
-  const bare = !pine && b.season === 'winter'
   const [shade, leaf, sun] = foliage(b, species, rand)
   const toy = b.style === 'Diorama'
   const depth = pine ? 0.23 : 0.34
   const bark = species.bark
   b.level = 0
-  if (!bare) {
-    b.blob(x, y + crown * 0.55, z, radius * 0.81, crown * depth, radius * 0.68, sun, yaw, kind)
-    if (b.season === 'winter') b.blob(x, y + crown * 0.69, z, radius * 0.79, crown * 0.15, radius * 0.66, SNOW, yaw)
-  }
+  b.beam(top, [x, y + crown * 0.61, z], trunk * 0.54, trunk * 0.48, bark, tree)
+  b.blob(x, y + crown * 0.55, z, radius * 0.81, crown * depth, radius * 0.68, sun, yaw, kind, tree)
   for (let i = 0; i < 3; i++) {
     const angle = yaw + i * 2.13 + rand() * 0.43
     const reach = radius * (0.53 + rand() * 0.25)
@@ -337,46 +332,34 @@ function spreadingCrown(b: Batch, top: Vec, species: Species, crown: number, rad
     const rise = crown * (0.13 + i * 0.13 + rand() * 0.09)
     const elbow: Vec = [x + dx * 0.62, y + rise * 0.52, z + dz * 0.62]
     const tip: Vec = [x + dx - dz * 0.27, y + rise, z + dz + dx * 0.27]
-    b.level = bare || i === 0 ? 0 : 1
-    if (bare || i === 0) {
-      b.beam(top, elbow, trunk * 0.71, trunk * 0.65, bark)
-      b.beam(elbow, tip, trunk * 0.46, trunk * 0.41, bark)
-    } else {
-      b.beam(top, tip, trunk * 0.54, trunk * 0.51, bark)
-    }
-    const [u, h, v] = tip
-    if (bare) {
-      const bud: Vec = [u + dx * 0.3, h + crown * 0.23, v + dz * 0.3]
-      b.level = 1
-      b.beam(tip, bud, trunk * 0.29, trunk * 0.26, bark)
-      b.beam(elbow, [u + dz * 0.77, h + crown * 0.16, v - dx * 0.77], trunk * 0.31, trunk * 0.29, bark)
-      b.level = 2
-      b.beam(bud, [u + dx * 0.48 - dz * 0.32, h + crown * 0.34, v + dz * 0.48 + dx * 0.32], trunk * 0.16, trunk * 0.15, bark)
-      continue
-    }
-    const width = radius * (toy ? 0.84 : 0.59 + rand() * 0.18)
+    // Keep a connected skeleton at both distances, even at zero leaf density.
     b.level = 0
-    b.blob(u, h, v, width, crown * depth, width * 0.86, i === 0 ? shade : leaf, -angle, kind)
-    if (b.season === 'winter') b.blob(u, h + crown * 0.14, v, width * 0.94, crown * 0.14, width * 0.74, SNOW, -angle)
-    else if (species === FRUIT) {
-      b.level = 2
-      const blooming = b.season === 'spring'
-      const size = blooming ? 0.29 : 0.11
+    b.beam(top, elbow, trunk * 0.71, trunk * 0.65, bark, tree)
+    b.beam(elbow, tip, trunk * 0.46, trunk * 0.41, bark, tree)
+    const [u, h, v] = tip
+    const width = radius * (toy ? 0.84 : 0.59 + rand() * 0.18)
+    b.blob(u, h, v, width, crown * depth, width * 0.86, i === 0 ? shade : leaf, -angle, kind, tree)
+    b.level = 1
+    if (!pine) {
+      b.beam(tip, [u + dx * 0.3, h + crown * 0.23, v + dz * 0.3], trunk * 0.29, trunk * 0.26, bark, tree)
+      b.beam(elbow, [u + dz * 0.77, h + crown * 0.16, v - dx * 0.77], trunk * 0.31, trunk * 0.29, bark, tree)
+    }
+    if (species === FRUIT) {
       for (let n = 0; n < 4; n++) {
         const a = angle + n * 1.6
-        b.blob(u + Math.cos(a) * width * 0.71, h - crown * depth * 0.51, v + Math.sin(a) * width * 0.71,
-          size, size, size, blooming ? sun : 0xd13529)
+        b.blob(u + Math.cos(a) * width * 0.76, h - crown * depth * 0.51, v + Math.sin(a) * width * 0.76,
+          0.12, 0.12, 0.12, 0xd13529, 0, 'bud', tree)
       }
     } else if (!toy && i !== 1) {
-      b.level = 1
-      b.blob(u + dx * 0.57, h + crown * 0.08, v + dz * 0.57, width * 0.62, crown * depth * 0.58, width * 0.63, i ? sun : leaf, -angle, kind)
+      const shoot: Vec = [u + dx * 0.57, h + crown * 0.08, v + dz * 0.57]
+      if (!pine) b.beam(tip, shoot, trunk * 0.24, trunk * 0.21, bark, tree)
+      b.blob(...shoot, width * 0.62, crown * depth * 0.58, width * 0.63, i ? sun : leaf, -angle, kind, tree)
     }
   }
 }
 
 function fallenLog(b: Batch, land: Land, x: number, y: number, z: number, endX: number, endY: number, endZ: number, yaw: number, rand: Random) {
   const dx = Math.cos(yaw), dz = Math.sin(yaw)
-  const snow = b.season === 'winter'
   const width = 0.34 + rand() * 0.36
   const base = y + width * 0.44, end = endY + width * 0.36
   b.level = 0
@@ -387,7 +370,7 @@ function fallenLog(b: Batch, land: Land, x: number, y: number, z: number, endX: 
     // Upended turf and torn roots, with the broad face perpendicular to the fall.
     b.trunk(x, z, 0.73)
     b.blob(x, y + 0.61, z, 0.52, 1.25, 1.46, 0x49372b, -yaw)
-    b.blob(x, y + 1.39, z, 0.42, 0.43, 1.06, snow ? SNOW : 0x61712f, -yaw)
+    b.cover(Cover.Moss, x, y + 1.39, z, 0.42, 0.43, 1.06, -yaw, 0x61712f)
     b.level = 2
     for (let n = 0; n < 7; n++) {
       const angle = n * 0.55 - 0.16
@@ -399,21 +382,17 @@ function fallenLog(b: Batch, land: Land, x: number, y: number, z: number, endX: 
   for (let n = 0; n < 4; n++) {
     const t = 0.13 + n * 0.23 + rand() * 0.09
     const u = x + (endX - x) * t, h = base + (end - base) * t, v = z + (endZ - z) * t
-    b.blob(u, h + width * 0.46, v, 0.43 + rand() * 0.59, 0.15, width * 0.54, snow ? SNOW : 0x72803e, -yaw)
+    b.cover(Cover.Moss, u, h + width * 0.46, v, 0.43 + rand() * 0.59, 0.15, width * 0.54, -yaw, 0x72803e)
     if (n % 2) b.beam([u, h, v], [u + dz * 0.63, h + rand() * 0.74, v - dx * 0.63], 0.12, 0.11, 0x63442e)
   }
-  if (!snow) {
-    const u = x + dz * 0.6 + dx * 1.5, v = z - dx * 0.6 + dz * 1.5
-    if (!(land.zone(u, v) & BLOCKED)) mushrooms(b, u, land.height(u, v), v, rand)
-  }
+  const u = x + dz * 0.6 + dx * 1.5, v = z - dx * 0.6 + dz * 1.5
+  if (!(land.zone(u, v) & BLOCKED)) mushrooms(b, u, land.height(u, v), v, rand)
 }
 
 function plantGroundCover(size: number, land: Land, b: Batch) {
   const half = size / 2
   const place = random(80192), rand = random(65431)
   const step = 2.1 // metres between candidate clumps
-  const snow = b.season === 'winter'
-  const autumn = b.season === 'autumn'
   const gap = WOODS[b.style].gap
   for (let row = -half; row < half; row += step) {
     for (let col = -half; col < half; col += step) {
@@ -433,23 +412,21 @@ function plantGroundCover(size: number, land: Land, b: Batch) {
         rocks(b, x, y, z, rand)
       } else if (roll < (thicket ? 0.57 : 0.1)) {
         if (!(nearby(land, half, x, z, 1.1) & BLOCKED)) shrubs(b, x, y, z, shade, rand)
-      } else if (!snow && shade && roll > 0.965) {
+      } else if (shade && roll > 0.965) {
         mushrooms(b, x, y, z, rand)
-      } else if (autumn && forest && roll > 0.64) {
-        litter(b, land, x, z, rand)
-      } else if (!snow && shade && cover > 0.49 && roll > 0.88) {
-        fern(b, x, y, z, rand)
-      } else if (!snow || roll > 0.91) {
-        const height = 0.21 + 0.49 * cover * rand()
-        let colors = shade ? BRACKEN : GRASS
-        if (wet) colors = SEDGE
-        if (autumn || snow) colors = STRAW
+      } else {
         b.level = 2
-        tuft(b, x, y - 0.06, z, height, colors, rand)
-        if (!snow && !autumn && !shade && roll > (forest ? 0.52 : 0.85)) {
-          b.box(x, y + height * 0.5, z, 0.024, height, 0.024, 0x66833c)
-          b.blob(x, y + height, z, 0.097, 0.065, 0.1, pick(BLOOMS, rand))
+        const height = 0.21 + 0.49 * cover * rand()
+        if (shade && cover > 0.49 && roll > 0.88) {
+          b.cover(Cover.Fern, x, y - 0.04, z, 0.8, 0.46, 0.8, rand() * TAU, pick(BRACKEN, rand))
+        } else {
+          const colors = wet ? SEDGE : shade ? BRACKEN : GRASS
+          b.cover(wet ? Cover.Sedge : Cover.Grass, x, y - 0.06, z, height, height, height, rand() * TAU, pick(colors, rand))
+          if (!shade && roll > (forest ? 0.52 : 0.85)) {
+            b.cover(Cover.Flower, x, y, z, 0.1, height, 0.1, rand() * TAU, pick(BLOOMS, rand))
+          }
         }
+        if (forest && roll > 0.64) litter(b, land, x, z, rand)
       }
     }
   }
@@ -458,20 +435,10 @@ function plantGroundCover(size: number, land: Land, b: Batch) {
 function shrubs(b: Batch, x: number, y: number, z: number, shade: boolean, rand: Random) {
   const size = (0.48 + rand() * 1.08) * (b.style === 'Rewilded' ? 1.33 : 1)
   const yaw = rand() * TAU
-  const snow = b.season === 'winter'
   b.level = 1
   if (shade && rand() < WOODS[b.style].spruce) {
     b.cone(x, y + size * 0.66, z, size * 0.71, size * 1.5, 0x345b3a, yaw, 'spruce')
-    b.cone(x, y + size * 1.28, z, size * 0.48, size * 1.34, snow ? SNOW : 0x60884a, yaw + 1, 'spruce')
-    return
-  }
-  if (snow) {
-    b.blob(x, y + size * 0.17, z, size, size * 0.43, size * 0.76, SNOW, yaw)
-    b.level = 2
-    for (let i = 0; i < 4; i++) {
-      const a = yaw + i * 2.4
-      b.beam([x, y, z], [x + Math.cos(a) * size * 0.48, y + size * (0.62 + rand() * 0.5), z + Math.sin(a) * size * 0.48], 0.047, 0.047, 0x705543)
-    }
+    b.cone(x, y + size * 1.28, z, size * 0.48, size * 1.34, 0x60884a, yaw + 1, 'spruce')
     return
   }
   const [dark, leaf, light] = foliage(b, ALDER, rand)
@@ -479,6 +446,10 @@ function shrubs(b: Batch, x: number, y: number, z: number, shade: boolean, rand:
   b.blob(x + size * 0.31, y + size * 0.64, z, size * 0.62, size * 0.51, size * 0.6, leaf, yaw, 'leaves')
   b.level = 2
   b.blob(x - size * 0.66, y + size * 0.3, z, size * 0.5, size * 0.34, size * 0.48, light, yaw, 'leaves')
+  for (let i = 0; i < 3; i++) {
+    const a = yaw + i * 2.4
+    b.beam([x, y, z], [x + Math.cos(a) * size * 0.48, y + size * 0.62, z + Math.sin(a) * size * 0.48], 0.047, 0.047, 0x705543)
+  }
 }
 
 function rocks(b: Batch, x: number, y: number, z: number, rand: Random) {
@@ -488,7 +459,7 @@ function rocks(b: Batch, x: number, y: number, z: number, rand: Random) {
   b.blob(x, y + size * 0.11, z, size, size * 0.62, size * 0.78, pick(STONE, rand), yaw)
   b.level = 2
   b.blob(x - size * 0.81, y, z, size * 0.45, size * 0.36, size * 0.5, pick(STONE, rand), yaw)
-  b.blob(x, y + size * 0.54, z, size * 0.73, size * 0.22, size * 0.54, b.season === 'winter' ? SNOW : 0x707b3d, yaw)
+  b.cover(Cover.Moss, x, y + size * 0.54, z, size * 0.73, size * 0.22, size * 0.54, yaw, 0x707b3d)
 }
 
 function mushrooms(b: Batch, x: number, y: number, z: number, rand: Random) {
@@ -499,8 +470,7 @@ function mushrooms(b: Batch, x: number, y: number, z: number, rand: Random) {
     const angle = yaw + i * 2.4
     const u = x + Math.cos(angle) * 0.21, v = z + Math.sin(angle) * 0.21
     const h = 0.11 + rand() * 0.16
-    b.box(u, y + h * 0.37, v, 0.054, h * 1.27, 0.054, 0xffedca, angle)
-    b.blob(u, y + h, v, h * 0.73, h * 0.36, h * 0.73, cap, angle)
+    b.cover(Cover.Mushroom, u, y, v, h * 0.73, h, h * 0.73, angle, cap)
   }
 }
 
@@ -511,39 +481,6 @@ function litter(b: Batch, land: Land, x: number, z: number, rand: Random) {
     const u = x + rand() * 1.5 - 0.75, v = z + rand() * 1.5 - 0.75
     const h = land.height(u, v) + 0.036
     const angle = rand() * TAU
-    const dx = Math.cos(angle) * 0.14, dz = Math.sin(angle) * 0.14
-    b.tri([u - dx, h, v - dz], [u + dx + dz * 0.66, h + 0.02, v + dz - dx * 0.66], [u + dx - dz * 0.66, h, v + dz + dx * 0.66], pick(colors, rand))
-  }
-}
-
-function fern(b: Batch, x: number, y: number, z: number, rand: Random) {
-  b.level = 2
-  const yaw = rand() * TAU
-  for (let i = 0; i < 4; i++) {
-    const angle = yaw + i * 2.4
-    const length = 0.46 + rand() * 0.43
-    const dx = Math.cos(angle) * length, dz = Math.sin(angle) * length
-    const color = pick(BRACKEN, rand)
-    const tip: Vec = [x + dx, y + length * 0.54, z + dz]
-    b.tri([x - dz * 0.05, y - 0.04, z + dx * 0.05], [x + dz * 0.05, y - 0.04, z - dx * 0.05], tip, color)
-    for (let n = 1; n <= 3; n++) {
-      const t = n * 0.22
-      const u = x + dx * t, v = z + dz * t, h = y - 0.04 + (length * 0.54 + 0.04) * t
-      const width = 0.31 - t * 0.24
-      const a: Vec = [u, h, v], c: Vec = [u + dx * 0.18, h + length * 0.1, v + dz * 0.18]
-      b.tri(a, c, [u + dx * 0.24 - dz * width, h + 0.13, v + dz * 0.24 + dx * width], color)
-      b.tri(a, c, [u + dx * 0.24 + dz * width, h + 0.13, v + dz * 0.24 - dx * width], color)
-    }
-  }
-}
-
-function tuft(b: Batch, x: number, y: number, z: number, height: number, colors: number[], rand: Random) {
-  const yaw = rand() * TAU
-  for (let i = 0; i < 3; i++) {
-    const angle = yaw + i * 2.4
-    const dx = Math.cos(angle) * height, dz = Math.sin(angle) * height
-    b.tri([x + dx * 0.1 - dz * 0.13, y, z + dz * 0.1 + dx * 0.13],
-      [x + dx * 0.1 + dz * 0.13, y, z + dz * 0.1 - dx * 0.13],
-      [x + dx * 0.42, y + height * (0.64 + rand() * 0.36), z + dz * 0.42], pick(colors, rand))
+    b.cover(Cover.Litter, u, h, v, 0.14, 0.02, 0.14, angle, pick(colors, rand))
   }
 }

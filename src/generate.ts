@@ -1,5 +1,8 @@
 import { Batch, type Ground, type Tile, type Vec } from './batch'
-import type { Season, Style } from './options'
+import type { Style } from './options'
+import { Grid } from './land/grid'
+import type { FieldSite, TreeSite } from './simulation/contracts'
+import { fieldsFor } from './simulation/plants'
 import { buildBuildings } from './buildings'
 import { buildNature } from './nature'
 import { buildSettlement, center, nearestRoad } from './settlement'
@@ -118,8 +121,8 @@ function viewpoints(world: World, land: Land) {
   return views
 }
 
-export function generate(world: World, season: Season, style: Style) {
-  const b = new Batch(season,style)
+export function generate(world: World, style: Style) {
+  const b = new Batch(style)
   const land = buildTerrain(world,b)
   b.level = 0
   buildBuildings(world,land,b)
@@ -134,16 +137,33 @@ export function generate(world: World, season: Season, style: Style) {
   const {cols, rows, resolution} = world.terrain
   // Landing cells for switching from aerial to street view. A bridge counts as dry land.
   const landing = new Uint8Array(cols * rows)
+  const zones = new Uint8Array(landing.length)
+  const fieldIds = new Uint16Array(landing.length)
+  const fields = fieldsFor(world)
+  const grid = new Grid(cols,rows,resolution)
+  fields.forEach(({ring},index) => grid.fill(ring,i=>{ fieldIds[i]=index+1 }))
   for (let j=0; j<rows; j++) for (let i=0; i<cols; i++) {
     const zone = land.zone((i-(cols-1)/2)*resolution,(j-(rows-1)/2)*resolution)
-    if (zone & Zone.Water && !(zone & Zone.Road) && !land.ice?.[j*cols+i]) landing[j*cols+i] = 2
+    const k = j*cols+i
+    zones[k] = zone
+    if (zone & (Zone.Water | Zone.Building | Zone.Road | Zone.Rail)) fieldIds[k] = 0
+    if (zone & Zone.Water && !(zone & Zone.Road)) landing[k] = 2
     else if (!(zone & Zone.Building)) landing[j*cols+i] = 1
   }
-  return { ...b.finish(), walls, landing, decks:land.decks, backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
+  return { ...b.finish(), walls, landing, decks:[...land.decks,...land.bridges], backdrop:world.backdrop, name:world.name, size:world.sizeMeters,
+    fields, fieldIds, zones, trees:b.trees, shore:land.shore, level:land.level, lake:land.lake, clearance:new Float32Array(landing.length),
     lights:b.derelict ? [] : lights, chimneys:b.derelict ? [] : b.chimneys,
     surface:land.heights, routes:land.routes, views:viewpoints(world,land) }
 }
 export interface District {
+  fields: FieldSite[]
+  fieldIds: Uint16Array
+  trees: TreeSite[]
+  zones: Uint8Array
+  shore: Float32Array
+  level: Float32Array
+  lake: Uint8Array
+  clearance: Float32Array
   backdrop?: World['backdrop']
   name: string
   size: number

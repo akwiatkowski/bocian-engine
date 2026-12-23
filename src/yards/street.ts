@@ -4,7 +4,7 @@ import { bouquet, timber } from './garden'
 
 type Random = () => number
 const SIDES = [-1,1]
-const SNOW = 0xe7edf1
+
 const TYRE = 0x252629
 const PAINT = [0x94342a,0x405e65,0xe5e0d5,0xa8aca7,0x344760,0x416051,0x626873]
 const CLOTH = [0xe8ecdf,0x739bb9,0xc75048,0xf6d88e]
@@ -12,7 +12,7 @@ const GARMENTS = [[0.87,1.01],[0.51,0.67],[0.59,0.39],[0.76,0.83]]
 
 export function bench(w: Wall, y: number, rng: Random) {
   const {b} = w, wood = timber(w)
-  const winter = b.season === 'winter'
+  
   w.box(0,y-0.037,0,3.4,0.24,2,0x968975)
   w.box(-0.49,y+0.52,-0.23,1.98,0.094,0.51,wood)
   w.box(-0.49,y+0.91,-0.54,1.98,0.17,0.064,wood,-0.16)
@@ -21,13 +21,13 @@ export function bench(w: Wall, y: number, rng: Random) {
   b.level = 1
   for (let i=-2; i<=2; i++) for (let j=-1; j<=1; j++) {
     const tile = (i+j)%2 ? 0xc6b399 : 0xd5c4a8
-    w.box(i*0.667,y+0.09,j*0.65,0.649,0.024,0.633,winter ? SNOW : tile)
+    w.box(i*0.667,y+0.09,j*0.65,0.649,0.024,0.633,tile)
   }
   w.box(1.05,y+0.56,-0.18,0.993,0.109,0.99,0xe19768)
   w.box(1.05,y+0.618,-0.18,0.85,0.024,0.85,0x513627)
   if (!b.derelict) {
     w.box(-0.49,y+0.723,-0.51,1.98,0.136,0.061,wood,-0.16)
-    if (winter) w.box(-0.49,y+0.591,-0.23,1.94,0.06,0.48,SNOW)
+    
     for (const side of SIDES) bouquet(w,1.05+side*0.17,y+0.64,-0.18,side < 0 ? 0xcc4756 : 0xffd054,rng)
   }
   for (const side of SIDES) {
@@ -55,10 +55,10 @@ export function market(w: Wall, y: number, rng: Random) {
   }
   for (let i=-3; i<=3; i++) {
     const tint = i%2 ? canopy : 0xffe6bb
-    w.box(i*0.35,y+2.13,0,0.35,0.075,1.47,b.season === 'winter' ? SNOW : tint,0.15)
+    w.box(i*0.35,y+2.13,0,0.35,0.075,1.47,tint,0.15)
     w.box(i*0.35,y+1.95,0.71,0.35,0.174,0.054,tint)
   }
-  const fruit = b.season === 'autumn' ? 0xe9812f : 0xe7ba46
+  const fruit = 0xe7ba46
   for (let i=-1; i<=1; i++) {
     const u = i*0.715
     b.level = 1
@@ -77,8 +77,8 @@ export function market(w: Wall, y: number, rng: Random) {
 export function woodpile(w: Wall, y: number, rng: Random) {
   const {b} = w, wood = timber(w)
   const roof = b.style === 'Nordic' ? 0x33363a : 0x705048
-  const full = b.season === 'autumn' || b.season === 'winter'
-  const rows = b.derelict ? 3 : full ? 7 : 5
+  
+  const rows = b.derelict ? 3 : 5
   for (const side of SIDES) {
     w.box(side*1.38,y+0.74,0,0.14,1.78,1.25,wood)
     b.trunk(...w.point(side*0.96,0),0.65)
@@ -88,7 +88,7 @@ export function woodpile(w: Wall, y: number, rng: Random) {
   w.box(0,y+0.17+rows*0.094,-0.03,2.61,rows*0.188,1.08,0x785034)
   const pitch = b.derelict ? 0.37 : 0.13
   w.box(0,y+1.64,0,3.24,0.109,1.56,roof,pitch)
-  if (b.season === 'winter') w.box(0,y+1.717,0,3.21,0.081,1.55,SNOW,pitch)
+  
   b.level = 1
   for (let i=0; i<rows; i++) {
     const h = y+0.264+i*0.188
@@ -120,7 +120,7 @@ export function well(w: Wall, y: number) {
   for (const side of SIDES) {
     w.box(side*0.69,y+1.11,0,0.117,2.45,0.145,wood)
     if (b.derelict && side > 0) continue
-    w.box(0,y+2.1,side*0.423,2.06,0.11,1.02,b.season === 'winter' ? SNOW : 0x8e4631,side*0.58)
+    w.box(0,y+2.1,side*0.423,2.06,0.11,1.02,0x8e4631,side*0.58)
   }
   b.level = 1
   w.box(0,y+1.45,0,1.88,0.129,0.129,wood)
@@ -174,7 +174,7 @@ export function swing(w: Wall, y: number) {
     const drop = b.derelict && side > 0 ? 1.53 : 0.54
     b.beam(w.at(side*0.36,y+2.2,0),w.at(side*0.36,y+drop,0.152),0.031,0.031,IRON)
   }
-  if (!b.derelict) w.box(0,y+0.54,0.152,0.9,0.084,0.37,b.season === 'winter' ? SNOW : 0xc94f32)
+  if (!b.derelict) w.box(0,y+0.54,0.152,0.9,0.084,0.37,0xc94f32)
 }
 
 export function car(w: Wall, y: number, rng: Random) {
@@ -186,10 +186,10 @@ export function car(w: Wall, y: number, rng: Random) {
   const rear = wagon ? -1.88 : -1.56, roof = wagon ? -1.53 : -1.01
   const top = wagon ? 1.53 : 1.39
   // A pair of level gravel strips keeps all four tyres grounded on gentle grades.
-  for (const side of SIDES) w.box(side*0.831,y-0.077,0,0.498,0.217,4.38,b.season === 'winter' ? SNOW : 0x9f907c)
+  for (const side of SIDES) w.box(side*0.831,y-0.077,0,0.498,0.217,4.38,0x9f907c)
   w.box(0,y+0.579,0,1.78,0.53,4.07,body)
   w.box(0,y+0.84,-0.025,1.708,0.14,3.88,body)
-  w.box(0,y+top,(roof+0.46)/2,1.495,0.086,0.46-roof,b.season === 'winter' ? SNOW : body)
+  w.box(0,y+top,(roof+0.46)/2,1.495,0.086,0.46-roof,body)
   b.quad(w.at(-0.834,y+0.9,1.12),w.at(0.834,y+0.9,1.12),w.at(0.75,y+top,0.46),w.at(-0.75,y+top,0.46),glass)
   b.quad(w.at(0.834,y+0.9,rear),w.at(-0.834,y+0.9,rear),w.at(-0.75,y+top,roof),w.at(0.75,y+top,roof),glass)
   for (const side of SIDES) {

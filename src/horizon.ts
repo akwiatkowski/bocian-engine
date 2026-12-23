@@ -43,5 +43,5 @@ export function horizon({ground, backdrop}: District) {
   geo.setAttribute('color',new T.BufferAttribute(rgb,3))
   geo.setIndex(new T.BufferAttribute(index,1))
   geo.computeVertexNormals()
-  return new T.Mesh(geo,new T.MeshLambertMaterial({vertexColors:true}))
+  return geo
 }

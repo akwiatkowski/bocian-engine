@@ -1,6 +1,6 @@
 import type { Batch, Vec } from '../batch'
 import type { Height, Point } from '../world'
-import { GLASS, IRON, SNOW, STONE, type Design } from './design'
+import { GLASS, IRON, STONE, type Design } from './design'
 import { brokenGlass, weathering } from './decay'
 
 // Wall coordinates run left to right as seen from outside. Depth is positive
@@ -48,11 +48,6 @@ export class Wall {
   box(u: number, y: number, depth: number, w: number, h: number, d: number, colour: number, pitch = 0) {
     this.b.box(this.start[0] + this.dx * u - this.dz * depth, y, this.start[1] + this.dz * u + this.dx * depth,
       w, h, d, colour, this.yaw, pitch)
-  }
-
-  snow(u: number, top: number, depth: number, w: number, d: number, thickness: number, pitch = 0) {
-    if (this.b.season !== 'winter') return
-    this.box(u, top + thickness / (2 * Math.cos(pitch)) - 0.008, depth, w + 0.035, thickness, d + 0.035, SNOW, pitch)
   }
 
   panel(u: number, y: number, depth: number, w: number, h: number, colour: number) {
@@ -107,7 +102,7 @@ export function facade(wall: Wall, style: Design, bottom: number, floor: number,
     const y = floor + level * story
     wall.panel(centre, y - 0.12, 0.018, width, 0.25, style.trim)
     wall.box(centre, y - 0.18, 0, width, 0.065, 0.19, STONE)
-    wall.snow(centre, y - 0.145, 0.06, width, 0.095, 0.043)
+    
   }
   if (style.brick) {
     b.level = 2
@@ -190,7 +185,7 @@ export function glazing(wall: Wall, style: Design, x: number, y: number, w: numb
   }
   b.level = 1
   wall.box(x, sill - 0.055, 0.092, w + 0.34, 0.104, 0.29, frame)
-  wall.snow(x, sill, 0.159, w + 0.27, 0.162, 0.055 + style.snow * 0.22)
+  
   if (shutters && !replaced && !b.derelict) {
     for (const sign of [-1, 1]) {
       const u = x + sign * (w * 0.72 + 0.06)
@@ -204,7 +199,7 @@ export function glazing(wall: Wall, style: Design, x: number, y: number, w: numb
   if (!b.derelict) wall.panel(x, head - h * 0.19, 0.074, w - 0.15, 0.039, 0x9caeaa)
   if (!style.block) {
     wall.box(x, head + 0.084, 0.058, w + 0.33, 0.112, 0.17, frame)
-    wall.snow(x, head + 0.14, 0.085, w + 0.31, 0.12, 0.045)
+    
     if (style.brick) {
       for (let i = -2; i <= 2; i++) wall.panel(x + i * w / 5, head + 0.105, 0.153,
         w * 0.179, 0.22 - Math.abs(i) * 0.035, i ? 0x9e5037 : 0xd4996b)
@@ -215,9 +210,9 @@ export function glazing(wall: Wall, style: Design, x: number, y: number, w: numb
 function balconyRail(wall: Wall, x: number, floor: number, width: number, colour: number) {
   wall.b.level = 1
   wall.box(x, floor, 0.48, width, 0.17, 1.07, colour)
-  wall.snow(x, floor + 0.085, 0.51, width - 0.08, 0.92, 0.1)
+  
   wall.box(x, floor + 1, 0.97, width, 0.074, 0.074, IRON)
-  wall.snow(x, floor + 1.037, 0.97, width, 0.074, 0.05)
+  
   for (const side of [-1, 1]) {
     const u = x + side * (width / 2 - 0.04)
     wall.box(u, floor + 0.53, 0.97, 0.061, 0.96, 0.061, IRON)
@@ -258,7 +253,7 @@ function entranceDoor(wall: Wall, style: Design, x: number, floor: number, groun
   steps(wall, x, floor + 0.055, 1.68, ground)
   if (porch) {
     wall.box(x, floor + 2.46, 0.45, 1.91, 0.115, 1.06, style.roof, 0.18)
-    wall.snow(x, floor + 2.52, 0.45, 1.91, 1.06, style.snow, 0.18)
+    
     for (const side of [-1, 1]) {
       const u = x + side * 0.77
       b.beam(wall.at(u, floor + 1.93, 0), wall.at(u, floor + 2.35, 0.71), 0.084, 0.084, style.wood)
@@ -300,7 +295,7 @@ function storefront(wall: Wall, style: Design, floor: number, story: number, gro
   }
   b.level = 0
   wall.box(centre, floor + 2.44, 0.52, length, 0.097, 1.23, awning, 0.24)
-  wall.snow(centre, floor + 2.5, 0.52, length, 1.23, style.snow, 0.24)
+  
   wall.panel(centre, floor + 2.22, 1.105, length, 0.19, awning)
   b.level = 1
   wall.box(centre, floor + story - 0.19, 0.13, width, 0.32, 0.28, awning)

@@ -1,29 +1,30 @@
 import { ShapeUtils, Vector2 } from 'three'
 import type { Batch, Vec } from '../batch'
+import type { Deck } from '../terrain'
 import { random, type Height, type Point, type Ring, type World } from '../world'
 import { Grid, Zone } from './grid'
 import { CONTACT_HEIGHT, HEAD_WIDTH, RAIL_OFFSET, RAIL_TOP, trainRoutes } from './rail'
 
-const PAVING = {
+export const PAVING = {
+  localAsphalt: 0x85857e, localConcrete: 0xb6b4a9, worn: 0x696b69, reclaimed: 0x757555, broken: 0x766e5e,
   asphalt: 0x757675, concrete: 0xaba99f, paint: 0xe9e5d1, gravel: 0xb9a689,
   track: 0x9e8e67, soil: 0x957c58, verge: 0x998e74, rumble: 0xe0b448,
   steel: 0x66696b, rail: 0xb1b1a8, timber: 0x675342, ballast: 0x857f77,
 }
 const PLATFORM = 0.83
 
-export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height, shore: Height, zone: Height, heights: Float32Array) {
+export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height, shore: Height, zone: Height, heights: Float32Array, bridges: Deck[]) {
   const heritage = b.style==='Heritage', reclaimed = b.style==='Rewilded'
   const growth = random(16383) // separate from the architectural seed
   for (const road of world.roads) {
     const { width, path, highway, surface } = road
     const half = width / 2
     const paved = !heritage && (surface === 'asphalt' || surface === 'concrete' || surface === 'paving_stones')
-    const snow = b.season === 'winter'
-    const cleared = paved && (width >= 5 || highway === 'residential')
-    const color = snow ? (cleared ? 0x9ca5aa : 0xe0e7eb)
-      : reclaimed ? 0x757555 : b.derelict ? 0x766e5e
-      : paved ? (surface === 'asphalt' ? PAVING.asphalt : PAVING.concrete)
-      : surface === 'gravel' ? PAVING.gravel : PAVING.soil
+    const cleared = paved && (width >= 5 || highway === 'residential') && !b.derelict
+    let color = surface === 'gravel' ? PAVING.gravel : PAVING.soil
+    if (paved) color = cleared ? PAVING.concrete : PAVING.localConcrete
+    if (paved && surface === 'asphalt') color = cleared ? PAVING.asphalt : PAVING.localAsphalt
+    if (b.derelict) color = reclaimed ? PAVING.reclaimed : PAVING.broken
     const major = paved && width >= 6 && !reclaimed
     const track = highway === 'track' || (!paved && width >= 2.4)
     const top = 0.065 + Math.min(width, 10) * 0.006
@@ -34,24 +35,15 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
       const middleA = a.point(0, top + 0.025), middleC = c.point(0, top + 0.025)
       for (const side of [-1, 1]) {
         const edgeA = a.point(half * side, top), edgeC = c.point(half * side, top)
-        if (paved) b.pavement(middleA, middleC, edgeC, edgeA, color)
-        else b.quad(middleA, middleC, edgeC, edgeA, color)
+        b.pavement(middleA, middleC, edgeC, edgeA, color)
         const outside = side * (half + (paved ? 0.27 : 0.42))
         if (!bridge) b.quad(edgeA, edgeC, c.point(outside, -0.035), a.point(outside, -0.035), PAVING.verge)
-        if (snow && !bridge) {
-          // The plough pushes the snow to either side. Leave gaps at junctions.
-          const verge = side*(half+0.58)
-          if (cleared && !(zone(a.x+a.nx*verge*1.6,a.z+a.nz*verge*1.6) & (Zone.Road | Zone.Rail))) {
-            const point = a.point(verge,0.07)
-            const rise = 0.25+0.1*Math.sin(a.distance/4)
-            b.blob(...point,1.58,rise,0.62,0xe5edf6,Math.atan2(a.nx,a.nz))
-          }
-          b.level=1
-          const rut = side*Math.min(0.78,half*0.52)
-          b.quad(a.point(rut-0.18,top+0.04),c.point(rut-0.18,top+0.04),
-            c.point(rut+0.18,top+0.04),a.point(rut+0.18,top+0.04),cleared ? 0x7d848a : 0xb7c5d2)
-          b.level=0
-        } else if (major) {
+        if (cleared || track) {
+          const rut = side * Math.min(0.81, half * 0.55)
+          b.pavement(a.point(rut-0.18,top+0.036), c.point(rut-0.18,top+0.036),
+            c.point(rut+0.18,top+0.036), a.point(rut+0.18,top+0.036), cleared ? PAVING.worn : PAVING.track)
+        }
+        if (major) {
           const paint = (half - 0.22) * side
           b.beam(a.point(paint, top + 0.018), c.point(paint, top + 0.018), 0.105, 0.018, PAVING.paint)
         } else if (kerb && !bridge && !(zone(a.x + a.nx * side * (half + 1.6), a.z + a.nz * side * (half + 1.6)) & (Zone.Rail | Zone.Road))) {
@@ -59,10 +51,6 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
           const offset = (half + 0.06) * side
           b.beam(a.point(offset, top - 0.034), c.point(offset, top - 0.034), 0.15, 0.13, PAVING.concrete)
           b.level = 0
-        } else if (track) {
-          const rut = Math.min(0.81, half * 0.55) * side
-          b.quad(a.point(rut - 0.18, top + 0.036), c.point(rut - 0.18, top + 0.036),
-            c.point(rut + 0.18, top + 0.036), a.point(rut + 0.18, top + 0.036), PAVING.track)
         }
       }
       if (major) {
@@ -86,15 +74,15 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
         b.beam(crack,c.point(-offset*growth(),top+0.044),0.055,0.014,0x443f34)
         const [x,y,z] = crack
         const size = (reclaimed ? 0.42 : 0.12)*(1+growth())
-        b.blob(x,y,z,size*1.5,size,size, snow ? 0xc9d1c9 : 0x62783f)
+        b.blob(x,y,z,size*1.5,size,size,0x62783f)
         if (reclaimed && Math.abs(offset)>1.4 && growth()<0.18) {
           b.cone(x,y+0.96,z,0.09,2.1,0x64473b)
           b.trunk(x,z,0.09)
-          b.blob(x,y+1.85,z,0.68,1.15,0.71,snow ? 0xabbcab : 0x668042)
+          b.blob(x,y+1.85,z,0.68,1.15,0.71,0x668042)
         }
         b.level=0
       }
-      if (bridge) drawBridge(b, a, c, half, top)
+      if (bridge) drawBridge(b, a, c, half, top, bridges)
     })
     // Round the exposed wedges at junctions between separate ways.
     if (path.length > 1) {
@@ -103,11 +91,15 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
         if (Math.abs(x) > grid.halfWidth || Math.abs(z) > grid.halfDepth) continue
         const centre: Vec = [x, grade(x, z) + top - 0.008, z]
         let last: Vec = [x + half, grade(x + half, z) + top - 0.018, z]
+        let middle: Vec = last
         for (let j = 1; j <= 12; j++) {
           const u = x + half * Math.cos(j * Math.PI / 6), v = z + half * Math.sin(j * Math.PI / 6)
           const next: Vec = [u, grade(u, v) + top - 0.018, v]
-          b.tri(centre, last, next, color)
-          last = next
+          if (j % 2) middle = next
+          else {
+            b.pavement(centre, last, middle, next, color)
+            last = next
+          }
         }
       }
     }
@@ -127,7 +119,7 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
       const crossing = (zone((a.x + c.x) / 2, (a.z + c.z) / 2) & Zone.Road) !== 0
       const bridge = atWater(shore, a, 2) || atWater(shore, c, 2)
       const bed = crossing ? 0.227 : 0.09
-      b.quad(a.point(-1.45, bed), c.point(-1.45, bed), c.point(1.45, bed), a.point(1.45, bed), crossing ? 0x56595a : PAVING.ballast)
+      b.pavement(a.point(-1.45, bed), c.point(-1.45, bed), c.point(1.45, bed), a.point(1.45, bed), crossing ? PAVING.asphalt : PAVING.ballast)
       for (const side of [-1, 1]) {
         const outer = 2.03 * side, inner = 1.45 * side
         b.quad(a.point(inner, bed), c.point(inner, bed), c.point(outer, 0), a.point(outer, 0), PAVING.ballast)
@@ -135,10 +127,10 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
         // Shared section edges give each swept rail a continuous polished head on bends.
         const left = rail-HEAD_WIDTH/2, right = rail+HEAD_WIDTH/2
         b.beam(a.point(rail,0.224), c.point(rail,0.224), HEAD_WIDTH, 0.132, PAVING.steel)
-        b.quad(a.point(left,RAIL_TOP),a.point(right,RAIL_TOP),
+        b.pavement(a.point(left,RAIL_TOP),a.point(right,RAIL_TOP),
           c.point(right,RAIL_TOP),c.point(left,RAIL_TOP),PAVING.rail)
       }
-      if (bridge) drawBridge(b, a, c, 2.04, 0.01)
+      if (bridge) drawBridge(b, a, c, 2.04, 0.01, bridges)
       if (!crossing) {
         b.level = 1
         const spacing = 0.67
@@ -237,7 +229,10 @@ function atWater(shore: Height, a: Section, half: number) {
   return Math.min(shore(a.x, a.z), shore(a.x + dx, a.z + dz), shore(a.x - dx, a.z - dz)) < 3.6
 }
 
-function drawBridge(b: Batch, a: Section, c: Section, half: number, top: number) {
+function drawBridge(b: Batch, a: Section, c: Section, half: number, top: number, bridges: Deck[]) {
+  // The road exclusion zone also includes verges, trails and pier approaches;
+  // only the width of the actual span can carry the walker over open water.
+  bridges.push({start:[a.x,a.z], end:[c.x,c.z], halfWidth:half, y:a.point(0,top)[1], endY:c.point(0,top)[1]})
   const edge = half + 0.16
   b.level = 0
   b.quad(a.point(-edge, top - 0.38), c.point(-edge, top - 0.38), c.point(edge, top - 0.38), a.point(edge, top - 0.38), 0x77736a)

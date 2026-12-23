@@ -18,7 +18,7 @@ function lancet(wall: Wall, x: number, y: number, width: number, height: number,
     wall.at(x, y + height, 0.064), IRON)
   b.level = 1
   wall.box(x, y - 0.078, 0.092, width + 0.49, 0.16, 0.31, style.trim)
-  wall.snow(x, y, 0.159, width + 0.47, 0.18, 0.081)
+  
   if (bell) {
     for (let v = y + 0.19; v < spring; v += 0.215) wall.box(x, v, 0.122, width - 0.095, 0.099, 0.12, style.wood, 0.47)
   } else {
@@ -100,10 +100,10 @@ function tower(front: Wall, floor: number, style: Design, ground: Height) {
   for (const y of [floor + 4.65, top - 3.42, top - 0.38]) {
     front.box(x, y, depth, width + 0.28, 0.21, width + 0.28, style.trim)
     front.box(x, y + 0.135, depth, width + 0.17, 0.083, width + 0.17, style.wood)
-    front.snow(x, y + 0.157, depth, width + 0.29, width + 0.29, 0.093)
+    
   }
   front.box(x, top - 0.086, depth, width + 0.49, 0.18, width + 0.49, COPPER)
-  front.snow(x, top, depth, width + 0.49, width + 0.49, 0.12)
+  
   for (let i = 0; i < 4; i++) {
     const wall = new Wall(b, corners[i], corners[(i + 1) % 4])
     for (const side of [-1, 1]) {
@@ -150,7 +150,7 @@ export function church(walls: Wall[], front: Wall, style: Design, floor: number,
       wall.box(u, floor + 0.62, 0.21, 0.64, 1.25, 0.56, STONE)
       for (const y of [floor + 1.28, top - 0.68]) {
         wall.box(u, y, 0.22, 0.66, 0.19, 0.63, style.trim)
-        wall.snow(u, y + 0.095, 0.22, 0.66, 0.63, 0.095)
+        
       }
       if (wall !== front && i < bays) lancet(wall, u + step / 2, floor + 1.75, Math.min(1.35, step * 0.5), style.height - 2.78, style, false)
     }

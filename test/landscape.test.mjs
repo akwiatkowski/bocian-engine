@@ -21,11 +21,14 @@ stand.forestLeaf=['needleleaf']
 stand.water=[[[-18,-20],[18,-20],[18,20],[-18,20]]]
 stand.waterways=[{path:[[-50,0],[50,0]],width:6}]
 
-const winter=generate(stand,'winter','European')
-test('snow-covered crowns cannot span the entire map',()=>{
+const {Simulation, SEASON_DAY} = await vite.ssrLoadModule('/src/simulation/engine.ts')
+const {surfaces} = await vite.ssrLoadModule('/src/surfaces.ts')
+const {Scene, MeshPhongMaterial} = await import('three/webgpu')
+
+test('a crown or rock cannot span the entire map',()=>{
+  const district = generate(stand,'European')
   let widest=0
-  for (const {parts} of winter.tiles) {
-    const data=parts.blob
+  for (const {parts} of district.tiles) for (const data of [parts.blob,parts.leaves,parts.spruce,parts.needles]) {
     if (!data) continue
     // Scale is encoded by the length of each basis column of the instance matrix.
     for (let i=0;i<data.length;i+=13) for(let j=i;j<i+9;j+=3) {
@@ -35,12 +38,27 @@ test('snow-covered crowns cannot span the entire map',()=>{
   assert.ok(widest>0 && widest<size/2,`largest crown or rock radius: ${widest} m`)
 })
 
-test('ice opens a route onto the pond, but not across the running channel',()=>{
-  const summer=generate(stand,'summer','European')
+test('the same pond and running channel change walkability through winter, blizzard and thaw',()=>{
+  const district = generate(stand,'European')
+  const engine = new Simulation({...district.ground,zones:district.zones},SEASON_DAY.summer*24)
+  const apply = surfaces(new Scene(),district,new MeshPhongMaterial(),[])
   const pond=20*samples+25, stream=25*samples+25
-  assert.equal(summer.landing[pond],2)
-  assert.equal(winter.landing[pond],1)
-  assert.equal(winter.landing[stream],2)
+  const {landing,clearance} = district
+  apply(engine.state)
+  assert.equal(landing[pond],2)
+  engine.seek(SEASON_DAY.winter*24)
+  apply(engine.state)
+  assert.equal(landing[pond],1)
+  assert.equal(landing[stream],2)
+  assert.ok(clearance[pond]>0 && clearance[stream]<0)
+  engine.setScenario('blizzard')
+  apply(engine.state)
+  assert.equal(landing[stream],1)
+  engine.seek(engine.state.hours+72)
+  engine.setScenario('thaw')
+  apply(engine.state)
+  assert.equal(landing[pond],2)
+  assert.equal(landing[stream],2)
 })
 
 // The second OSM way is reversed. Its joint must be a point on one smooth
@@ -50,7 +68,7 @@ const railway = {...stand, forests:[], water:[], waterways:[], rails:[
   {electrified:true, path:[[60,0],[0,16]]},
 ]}
 test('running rails meet tangentially and the train follows the bend through the way boundary',async()=>{
-  const district = generate(railway,'summer','European')
+  const district = generate(railway,'European')
   assert.equal(district.routes.length,1)
   const {points} = district.routes[0]
   assert.equal(points[0],-50)
@@ -80,7 +98,7 @@ test('no electric service across an unpowered gap or an off-map excursion',()=>{
     {electrified:true,path:[[-50,-25],[80,-25],[80,25],[50,25],[0,25]]},
     {electrified:false,path:[[0,25],[-50,25]]},
   ]
-  const district = generate({...railway,rails},'summer','European')
+  const district = generate({...railway,rails},'European')
   assert.equal(district.routes.length,2)
   for (const {points} of district.routes) {
     for (let i=2; i<points.length; i+=3) {

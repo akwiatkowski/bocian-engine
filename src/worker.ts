@@ -13,13 +13,16 @@ async function build(url: string, search: string) {
   const bytes = new Uint8Array(await response.arrayBuffer())
   const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b
   const text = gzip ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text() : new TextDecoder().decode(bytes)
-  const {season,style} = options(new URLSearchParams(search))
-  const district = generate(JSON.parse(text),season,style)
+  const {style} = options(new URLSearchParams(search))
+  const district = generate(JSON.parse(text),style)
   const buffers = new Set<ArrayBufferLike>([district.landing.buffer, district.surface.buffer, district.ground.colors.buffer,
-    district.ground.heights.buffer, district.trunks.buffer])
+    district.ground.heights.buffer, district.trunks.buffer, district.zones.buffer, district.fieldIds.buffer,
+    district.shore.buffer, district.level.buffer, district.lake.buffer, district.clearance.buffer])
   for (const route of district.routes) buffers.add(route.points.buffer)
   for (const tile of district.tiles) {
     for (const data of Object.values(tile.parts)) buffers.add(data.buffer)
+    if (tile.cover) buffers.add(tile.cover.buffer)
+    for (const data of Object.values(tile.sites ?? {})) buffers.add(data.buffer)
   }
   self.postMessage(district, { transfer: [...buffers] as ArrayBuffer[] })
 }

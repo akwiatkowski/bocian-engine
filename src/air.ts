@@ -1,9 +1,12 @@
 import * as T from 'three/webgpu'
-import { float, mix, mrt, output, pass, normalView, vec2, vec3, uv } from 'three/tsl'
+import { float, mix, mrt, output, pass, normalView, positionGeometry, time as elapsed, uniform, vec2, vec3, uv } from 'three/tsl'
+import { bindAxes, localShift } from './instanceSpace'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import type { District } from './generate'
-import { Grid } from './land/grid'
+import { Grid, Zone } from './land/grid'
+import { sunHeight } from './light'
+import type { WorldState } from './simulation/contracts'
 import { random } from './world'
 
 // GTAO is evaluated from scene depth at half resolution. Geometry is still
@@ -38,7 +41,7 @@ function veil(color: number, additive: boolean) {
     if (additive) position.setX(i,x*(1-y))
   }
   geometry.setAttribute('color',rgba)
-  const material = new T.MeshBasicMaterial({color, vertexColors:true, depthWrite:false, side:T.DoubleSide,
+  const material = new T.MeshBasicNodeMaterial({color, vertexColors:true, depthWrite:false, side:T.DoubleSide,
     transparent:true, fog:false, blending:additive ? T.AdditiveBlending : T.NormalBlending})
   material.forceSinglePass = true
   // Bound overdraw even in a forest with thousands of possible shafts.
@@ -53,7 +56,11 @@ export function atmosphere(scene: T.Scene, district: District) {
   const height = new Grid(cols,rows,spacing).sample(district.surface)
   const shafts = veil(0xffe6ac,true), mist = veil(0xc5d7de,false)
   scene.add(shafts,mist)
-  const woods: T.Vector3[] = [], banks: T.Vector3[] = []
+  const wind = uniform(new T.Vector2())
+  const axes = bindAxes(mist)
+  const gust = positionGeometry.x.mul(0.35).sub(elapsed.mul(0.62)).sin()
+  mist.material.positionNode = positionGeometry.add(localShift(vec3(wind.x,0,wind.y).mul(gust)))
+  const woods: T.Vector3[] = []
   const rng = random(3743)
   const trunks = district.trunks
   for (let i=0; i<trunks.length; i+=3) {
@@ -63,21 +70,16 @@ export function atmosphere(scene: T.Scene, district: District) {
   }
   // Pools of cold air sit in low ground and over open water, not on rooftops.
   const stride = Math.max(1,Math.round(19/spacing))
-  for (let j=0; j<rows; j+=stride) for (let i=0; i<cols; i+=stride) {
-    const p=j*cols+i
-    const water=district.landing[p]===2
-    if (!water && (district.surface[p]>-1 || rng()>0.14)) continue
-    banks.push(new T.Vector3((i-(cols-1)/2)*spacing,district.surface[p],(j-(rows-1)/2)*spacing))
-  }
+  const bank = new T.Vector3()
   const right=new T.Vector3(), axis=new T.Vector3(), toward=new T.Vector3(), third=new T.Vector3()
   const matrix=new T.Matrix4()
-  return (eye:T.Vector3, center:T.Vector3, time:number, wet:boolean) => {
+  return (eye:T.Vector3, center:T.Vector3, time:number, state:WorldState) => {
+    const {cloud,fog,humidity,windX,windZ} = state.weather
     const dusk = time===1
-    shafts.material.opacity = dusk ? 0.15 : 0.067
-    mist.material.opacity = (dusk ? 0.19 : time===2 ? 0.12 : 0.045) + (wet ? 0.085 : 0)
+    shafts.material.opacity = (dusk ? 0.15 : 0.067)*(1-cloud*cloud)*(1-fog)
     shafts.count = 0
-    if (time!==2 && !wet) {
-      axis.set(325,dusk ? 139 : 336,-90).normalize()
+    if (time!==2 && shafts.material.opacity>0.009) {
+      axis.set(325,sunHeight(time,state.daylight),-90).normalize()
       for (const p of woods) {
         if (p.distanceToSquared(center)>85**2) continue
         toward.subVectors(eye,p).normalize()
@@ -90,18 +92,40 @@ export function atmosphere(scene: T.Scene, district: District) {
         if (shafts.count===shafts.instanceMatrix.count) break
       }
     }
+    if (shafts.count) shafts.instanceMatrix.needsUpdate = true
+
+    // Ground mist can linger above saturated banks even when distant air is clear.
+    const calm = 1-T.MathUtils.smoothstep(Math.hypot(windX,windZ),1,8)
+    const damp = T.MathUtils.smoothstep(humidity,0.6,0.95)
+    // The visibility control also governs bank mist, independently of rain.
+    mist.material.opacity = fog*(0.14+calm*damp*((dusk ? 0.19 : time===2 ? 0.12 : 0.065)+0.1*state.memory.groundwater))
+    mist.material.color.setHex(time===2 ? 0x6885aa : dusk ? 0xf3d9b8 : 0xc5d7de)
     mist.count = 0
-    for (const p of banks) {
-      if (p.distanceToSquared(center)>165**2 || p.distanceToSquared(eye)<8**2) continue
-      toward.subVectors(eye,p).normalize()
-      right.set(toward.z,0,-toward.x).normalize()
-      axis.crossVectors(toward,right).normalize()
-      matrix.makeBasis(right.multiplyScalar(27),axis.multiplyScalar(5+11*Math.abs(toward.y)),toward)
-      matrix.setPosition(p.x,p.y+1.4,p.z)
-      mist.setMatrixAt(mist.count++,matrix)
+    if (mist.material.opacity<0.008) return
+    wind.value.set(windX,windZ)
+    const range = 165 // m; sample only the visible stretch, including newly flooded land
+    const col = center.x/spacing+(cols-1)/2, row = center.z/spacing+(rows-1)/2
+    const radius = range/spacing
+    const left = Math.max(0,Math.ceil((col-radius)/stride)*stride)
+    const top = Math.max(0,Math.ceil((row-radius)/stride)*stride)
+    for (let j=top; j<Math.min(rows,row+radius); j+=stride) {
+      for (let i=left; i<Math.min(cols,col+radius); i+=stride) {
+        const k = j*cols+i
+        if (district.zones[k]&Zone.Building) continue
+        if (district.landing[k]!==2 && !(district.zones[k]&(Zone.Marsh|Zone.Shore)) &&
+          (district.surface[k]>-1 || (i+3*j)%7)) continue
+        bank.set((i-(cols-1)/2)*spacing,district.surface[k],(j-(rows-1)/2)*spacing)
+        if (bank.distanceToSquared(center)>range**2 || bank.distanceToSquared(eye)<8**2) continue
+        toward.subVectors(eye,bank).normalize()
+        right.set(toward.z,0,-toward.x).normalize()
+        axis.crossVectors(toward,right).normalize()
+        matrix.makeBasis(right.multiplyScalar(27),axis.multiplyScalar(5+11*Math.abs(toward.y)),toward)
+        matrix.setPosition(bank.x,bank.y+1.4,bank.z)
+        mist.setMatrixAt(mist.count++,matrix)
+        if (mist.count===mist.instanceMatrix.count) break
+      }
       if (mist.count===mist.instanceMatrix.count) break
     }
-    shafts.instanceMatrix.needsUpdate = true
-    mist.instanceMatrix.needsUpdate = true
+    if (mist.count) axes.needsUpdate = mist.instanceMatrix.needsUpdate = true
   }
 }

@@ -76,7 +76,7 @@ export function extend(walls: Wall[], front: Wall, centre: Point, style: Design,
   b.level = 0
   const pitch = 0.15
   front.box(x, floor + 2.51, 0.9, 2.84, 0.16, 2.02, style.roof, pitch)
-  front.snow(x, floor + 2.59, 0.9, 2.84, 2.02, style.snow, pitch)
+  
   front.box(x, floor + 2.29, depth, 2.7, 0.13, 0.16, style.trim)
   for (const sign of [-1, 1]) {
     const u = x + sign * 1.16
@@ -111,7 +111,7 @@ function addGarage(side: Wall, start: number, right: boolean, floor: number, lan
   b.level = 0
   side.box(centre, base + 0.79, WIDTH / 2, LENGTH, 3.02, WIDTH, b.derelict ? style.wall : 0xd4cbb9)
   side.box(centre, base + 2.38, WIDTH / 2, LENGTH + 0.32, 0.17, WIDTH + 0.27, IRON)
-  side.snow(centre, base + 2.465, WIDTH / 2, LENGTH + 0.32, WIDTH + 0.27, style.snow * 1.35)
+  
   face.panel(WIDTH / 2, base + 1.04, 0.023, 2.96, 2.22, IRON)
   face.panel(WIDTH / 2, base + 1.02, 0.043, 2.77, 2.06, style.wood)
   b.level = 1

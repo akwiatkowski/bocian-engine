@@ -10,12 +10,15 @@ import { panorama } from './panorama'
 import { life } from './life'
 import { railTraffic } from './trains'
 import { graphics } from './quality'
+import { SEASON_DAY, Simulation } from './simulation/engine'
+import { DAY, SCENARIO_HOURS } from './simulation/models'
+import type { Scenario } from './simulation/contracts'
 
 const canvas = document.querySelector('canvas')!
 const main = document.querySelector('main')!
 const loading = document.querySelector<HTMLElement>('#loading')!
 const help = document.querySelector('dialog')!
-const stats = document.querySelector('output')!
+const stats = document.querySelector<HTMLOutputElement>('#stats')!
 const renderer = new T.WebGPURenderer({canvas,antialias:true,powerPreference:'high-performance'})
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = T.PCFShadowMap
@@ -23,8 +26,23 @@ const places = document.querySelector<HTMLElement>('#places')!
 const modes = document.querySelectorAll<HTMLButtonElement>('#modes button')
 const lights = document.querySelectorAll<HTMLButtonElement>('#light button')
 const weather = document.querySelector<HTMLButtonElement>('#wet')!
-const settings = options(new URLSearchParams(location.search))
-weather.setAttribute('aria-pressed',String(settings.wet))
+const query = new URLSearchParams(location.search)
+const settings = options(query)
+const AUTO_LIGHT = 3 // fourth button follows simulation hours
+let lightingMode = query.has('light') ? Number(query.get('light')) : AUTO_LIGHT
+
+function simulation(district:District) {
+  const saved = sessionStorage.getItem('bocian-timeline')
+  sessionStorage.removeItem('bocian-timeline')
+  const hours = Number(query.get('hours') ?? NaN)
+  const start = Number.isFinite(hours) ? hours : SEASON_DAY[settings.season]*DAY+DAY/2
+  const engine = new Simulation({...district.ground,zones:district.zones},start,undefined,{},saved ? JSON.parse(saved) : [])
+  const scenario = query.get('weather') ?? (settings.wet ? 'rain' : 'natural')
+  if (!saved && Object.hasOwn(SCENARIO_HOURS,scenario)) engine.setScenario(scenario as Scenario)
+  const fog = Number(query.get('fog') ?? NaN)
+  if (Number.isFinite(fog)) engine.setFog(fog)
+  return engine
+}
 
 let nav: Navigation
 let time = 0
@@ -60,24 +78,23 @@ function load(source: string) {
 
 function show(district: District) {
   const scene = new T.Scene()
-  const detail = scenery(scene,district)
+  const engine = simulation(district)
+  const {environment,detail} = scenery(scene,district,engine.state)
+  environment(engine.state)
+  let revision = engine.state.revision
   const light = lighting(scene,district.lights)
   const air = atmosphere(scene,district)
   const lenses = new Map<T.Camera,T.PostProcessing>()
-  weather.onclick = () => {
-    settings.wet = !settings.wet
-    weather.setAttribute('aria-pressed',String(settings.wet))
-    dirty = true
-  }
+  weather.onclick = () => engine.setScenario(engine.state.scenario==='rain' ? 'natural' : 'rain')
   const drive = railTraffic(scene,district)
   nav = new Navigation(canvas,district)
-  const animate = life(scene,nav,district,settings.season)
+  const animate = life(scene,nav,district)
   const pose = sessionStorage.getItem('bocian-pose')
   if (pose) {
     sessionStorage.removeItem('bocian-pose')
     nav.restore(JSON.parse(pose))
   }
-  panorama(nav,settings.season,settings.style,()=>time,()=>settings.wet)
+  const controls = panorama(nav,district,engine,settings.style,()=>lightingMode)
   document.querySelector('h1')!.textContent = district.name
   document.title = `Bocian · ${district.name}`
   district.views.forEach((v,i) => {
@@ -93,9 +110,10 @@ function show(district: District) {
     document.querySelector<HTMLElement>('#in')!.hidden = nav.mode === 'walk'
     document.querySelector<HTMLElement>('#out')!.hidden = nav.mode === 'walk'
   })
-  lights.forEach((button,i) => button.onclick = () => { time=i; select(lights,i) })
+  lights.forEach((button,i) => button.onclick = () => { lightingMode=i; select(lights,i) })
   for (const button of modes) if (button.dataset.mode===nav.mode) button.click()
-  lights[Number(new URLSearchParams(location.search).get('light'))]?.click()
+  const initialLight = lights[lightingMode] ?? lights[AUTO_LIGHT]
+  initialLight.click()
   document.querySelector<HTMLElement>('#in')!.onclick = () => nav.zoom(0.75)
   document.querySelector<HTMLElement>('#out')!.onclick = () => nav.zoom(1/0.75)
   document.querySelector<HTMLElement>('#help')!.onclick = () => help.showModal()
@@ -123,8 +141,15 @@ function show(district: District) {
   let first = true
   let lastFrame = 0, night = 0
   function frame(now: number) {
-    drive(now/1000)
-    const camera = nav.update(help.open || graphicsDialog.open ? 0 : Math.min((now-previous)/1000,0.06))
+    const elapsed = (now-previous)/1000
+    const state = engine.update(document.hidden || help.open || graphicsDialog.open ? 0 : elapsed)
+    if (revision !== state.revision) {
+      revision = state.revision
+      environment(state)
+      dirty = true
+    }
+    drive(now/1000,state)
+    const camera = nav.update(help.open || graphicsDialog.open ? 0 : Math.min(elapsed,0.06))
     previous = now
     const range = nav.mode === 'walk' ? 0 : nav.distance
     const anchor = nav.target
@@ -133,19 +158,26 @@ function show(district: District) {
     if (changed || !stats.hidden || now-lastFrame>=1000/15) {
       lastFrame=now
       if (changed) {
-        night = light(camera.position,anchor,range,time)
+        const fromSunset = Math.abs(state.hours%DAY-DAY/2)-state.daylight/2
+        // Blend the clock with the viewer's three existing art-directed grades:
+        // dawn and dusk occupy the hour either side of sunrise and sunset.
+        time = lightingMode===AUTO_LIGHT ? (fromSunset < -1 ? 0 : fromSunset > 1 ? 2 : 1) : lightingMode
+        weather.setAttribute('aria-pressed',String(state.scenario==='rain'))
+        night = light(camera.position,anchor,range,time,state)
         const plan = nav.mode === 'plan'
         const fog = scene.fog as T.FogExp2
         fog.density = plan ? 0.00032 : (time===2 ? 0.0045 : 0.0028)*Math.min(1,150/Math.max(1,range))
-        if (settings.wet) fog.density *= 1.5
-        air(camera.position,anchor,time,settings.wet)
-        detail(camera,plan ? anchor : camera.position,plan ? range*0.55 : camera.position.y-anchor.y,night,settings.wet,quality)
+        // At full fog the footprint of a nearby street remains legible from above.
+        fog.density += state.weather.fog*(plan ? 0.0011 : 0.016*Math.min(1,90/Math.max(1,range)))
+        air(camera.position,anchor,time,state)
+        detail(camera,plan ? anchor : camera.position,plan ? range*0.55 : camera.position.y-anchor.y,night,state,quality)
         oldPosition.copy(camera.position)
         oldRotation.copy(camera.quaternion)
         oldRange = range
         dirty = false
       }
-      animate(now/1000,night,settings.wet)
+      controls(camera)
+      animate(now/1000,night,state)
       if (quality.effects) {
         let post = lenses.get(camera)
         if (!post) {
@@ -186,7 +218,6 @@ filePicker.onchange = async () => {
   location.assign('?local')
 }
 async function start() {
-  const query = new URLSearchParams(location.search)
   let url = new URL(query.get('scene') || './mialy.json.gz',location.href).href
   if (query.has('local')) {
     const scene = await (await caches.open('bocian-scenes')).match('./local-scene')

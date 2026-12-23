@@ -102,7 +102,7 @@ function drawPier(b: Batch, span: Span) {
   const rand = random(Math.round(x * 971 + z * 337))
   const yaw = Math.atan2(dx, dz)
   const heritage = b.style === 'Heritage', nordic = b.style === 'Nordic', toy = b.style === 'Diorama'
-  const winter = b.season === 'winter'
+  
   const timber = nordic ? 0x352f2d : 0x58402f
   let boards = [0xb68355, 0xc4996a, 0xb98d60]
   if (heritage) boards = [0x94613c, 0x875a38, 0xbd905b]
@@ -120,8 +120,8 @@ function drawPier(b: Batch, span: Span) {
     const color = boards[Math.floor(rand() * boards.length)]
     const angle = yaw + (split ? (rand() - 0.5) * 0.105 : 0)
     b.box(u, y - 0.06, v, width, 0.12, run - 0.012, color, angle)
-    if (winter) b.box(u, y + 0.018, v, width * 0.98, 0.04, run - 0.018, 0xe7eff1, angle)
-    if (b.style === 'Rewilded' && !winter && i % 3 === 1) {
+    
+    if (b.style === 'Rewilded' && i % 3 === 1) {
       const [px, , pz] = at(span, d, 0, -0.75)
       b.blob(px, y, pz, 0.24, 0.1, 0.3, 0x6d833b, angle)
     }
@@ -140,7 +140,7 @@ function drawPier(b: Batch, span: Span) {
       if (nordic) cap = 0xb3372c
       if (toy) cap = 0x3e97c4
       b.box(u, y + h, v, 0.21, 0.09, 0.21, cap, yaw)
-      if (winter) b.blob(u, y + h + 0.06, v, 0.15, 0.06, 0.15, 0xf3f7fa)
+      
       if (!high || !i) continue
       const a = at(span, d - spacing, 0.76, 0.94), c = at(span, d, 0.76, 0.94)
       if (heritage || nordic) b.beam(a, c, 0.09, 0.11, cap)
@@ -158,7 +158,7 @@ function drawPier(b: Batch, span: Span) {
 export function drawLog(b: Batch, span: Span, crossing: boolean) {
   const { length } = span
   const radius = crossing ? 0.48 : 0.2
-  const winter = b.season === 'winter'
+  
   const bark = b.style === 'Nordic' ? 0x423930 : 0x574032
   b.level = crossing ? 0 : 1
   let a = at(span, 0, 0, -radius * Math.SQRT1_2), c = at(span, length, 0, -radius * Math.SQRT1_2 * 0.84)
@@ -168,7 +168,7 @@ export function drawLog(b: Batch, span: Span, crossing: boolean) {
     const u = at(span, 0, h * radius, side * radius)
     const v = at(span, length, h * radius * 0.84, side * radius * 0.84)
     let color = i % 2 ? bark : 0x73513a
-    if (!i) color = winter ? 0xe4edf0 : 0xa67b50
+    if (!i) color = 0xa67b50
     b.quad(a, c, v, u, color)
     b.tri(at(span, 0, -radius * 0.7), a, u, 0xc0955f)
     b.tri(at(span, length, -radius * 0.6), c, v, 0xd1a66e)
@@ -188,6 +188,6 @@ export function drawLog(b: Batch, span: Span, crossing: boolean) {
     b.beam(at(span, d, -radius * 0.5, side * radius * 0.7),
       at(span, d + 0.39, 0.05, side * (radius + 0.33)), 0.082, 0.074, bark)
     const [x, y, z] = at(span, d, -0.02, side * radius * 0.65)
-    b.blob(x, y, z, 0.14, 0.076, 0.23, winter ? 0xecf4f4 : 0x758045, Math.atan2(span.dx, span.dz))
+    b.blob(x, y, z, 0.14, 0.076, 0.23, 0x758045, Math.atan2(span.dx, span.dz))
   }
 }

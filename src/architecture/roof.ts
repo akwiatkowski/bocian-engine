@@ -1,7 +1,7 @@
 import { ShapeUtils, Vector2 } from 'three'
 import type { Batch, Vec } from '../batch'
 import { inside, type Point, type Ring } from '../world'
-import { IRON, SNOW, type Design } from './design'
+import { IRON, type Design } from './design'
 import { sapling } from './decay'
 import { glazing, Wall } from './facade'
 
@@ -80,7 +80,7 @@ function convexParts(ring: Ring) {
 function roofSurface(b: Batch, ring: Ring, planes: Plane[], style: Design, base: number, span: Span) {
   const wild = b.style === 'Rewilded'
   const broken = b.derelict && !style.church
-  const patched = style.repair === 'renovated' && !style.snow
+  const patched = style.repair === 'renovated'
   const { centre, dx, dz, length } = span
   const skew = broken ? style.scar * 0.78 : 0
   const x = dx - skew * dz, z = dz + skew * dx
@@ -140,26 +140,25 @@ function roofSurface(b: Batch, ring: Ring, planes: Plane[], style: Design, base:
 function roofPanel(b: Batch, face: Ring, planes: Plane[], index: number, style: Design, base: number, colour: number) {
   if (face.length < 3) return
   const plane = planes[index]
-  const finish = style.snow ? SNOW : colour
-  const corners = face.map((p): Vec => [p[0], planeHeight(plane, p) + style.snow, p[1]])
+  const corners = face.map((p): Vec => [p[0], planeHeight(plane, p), p[1]])
   b.level = 0
   for (let i = 2; i < corners.length; i++) {
     const a = corners[0], c = corners[i - 1], d = corners[i]
     const area = (c[0] - a[0]) * (d[2] - a[2]) - (c[2] - a[2]) * (d[0] - a[0])
-    if (Math.abs(area) > 1e-7) b.tri(a, c, d, finish)
+    if (Math.abs(area) > 1e-7) b.tri(a, c, d, colour)
   }
   for (let j = 0; j < index; j++) {
     const other = planes[j]
     for (let k = 0; k < face.length; k++) {
       const next = (k + 1) % face.length
       const a = corners[k], c = corners[next]
-      if (Math.abs(a[1] - style.snow - planeHeight(other, face[k])) > 1e-5 ||
-          Math.abs(c[1] - style.snow - planeHeight(other, face[next])) > 1e-5) continue
+      if (Math.abs(a[1] - planeHeight(other, face[k])) > 1e-5 ||
+          Math.abs(c[1] - planeHeight(other, face[next])) > 1e-5) continue
       const cap = b.style === 'Diorama' ? 0.38 : 0.19
-      if (Math.hypot(a[0] - c[0], a[2] - c[2]) > 0.06) b.beam(a, c, cap, cap * 0.88, finish)
+      if (Math.hypot(a[0] - c[0], a[2] - c[2]) > 0.06) b.beam(a, c, cap, cap * 0.88, colour)
     }
   }
-  if (style.pitch && !style.snow && b.style !== 'Diorama') tileCourses(b, corners, colour, base, Math.hypot(plane.x, plane.z))
+  if (style.pitch && b.style !== 'Diorama') tileCourses(b, corners, colour, base, Math.hypot(plane.x, plane.z))
 }
 
 function rafters(b: Batch, opening: Ring, plane: Plane, planes: Plane[], along: Plane, style: Design, base: number) {
@@ -182,8 +181,8 @@ function rafters(b: Batch, opening: Ring, plane: Plane, planes: Plane[], along: 
     // An edge shared with another missing slope is open air, not a cut.
     const ridge = planes.some(p => p !== plane && Math.abs(start - planeHeight(p, a)) < 1e-5 && Math.abs(end - planeHeight(p, c)) < 1e-5)
     if (!ridge) {
-      b.quad([a[0], start + style.snow, a[1]], [c[0], end + style.snow, c[1]],
-        [c[0], end - 0.16, c[1]], [a[0], start - 0.16, a[1]], style.snow ? 0xd7e3ed : 0x533625)
+      b.quad([a[0], start, a[1]], [c[0], end, c[1]],
+        [c[0], end - 0.16, c[1]], [a[0], start - 0.16, a[1]], 0x533625)
       // Broken courses overhang the cut by different amounts. Project the
       // jagged ends onto this slope rather than a horizontal overlay.
       const du = c[0] - a[0], dv = c[1] - a[1]
@@ -196,10 +195,10 @@ function rafters(b: Batch, opening: Ring, plane: Plane, planes: Plane[], along: 
           const reach = Math.min(0.54, (j % 2 ? 0.29 : 0.51) / Math.hypot(cx - u, cz - v))
           const x = u + (cx - u) * reach, z = v + (cz - v) * reach
           const p = j / count, q = (j + 0.84) / count
-          const y = start + style.snow
+          const y = start
           b.tri([a[0] + du * p, y + (end - start) * p, a[1] + dv * p],
             [a[0] + du * q, y + (end - start) * q, a[1] + dv * q],
-            [x, plane.x * x + plane.z * z + plane.offset + style.snow - 0.09, z], style.snow ? SNOW : style.roof)
+            [x, plane.x * x + plane.z * z + plane.offset - 0.09, z], style.roof)
         }
       }
     }
@@ -298,16 +297,7 @@ function eaves(wall: Wall, from: Point, to: Point, planes: Plane[], style: Desig
     b.level = 0
     if (yc > base + 1e-5) b.tri([a[0], base, a[1]], [c[0], base, c[1]], edgeB, style.wall)
     if (ya > base + 1e-5) b.tri([a[0], base, a[1]], edgeB, edgeA, style.wall)
-    if (style.snow) {
-      // The top blanket meets a thinner curled lip. Evaluate field depth at the
-      // mitred corners so the two adjoining sides always agree, even on hips.
-      const driftA = style.snow * (0.77 + 0.24 * Math.sin(left[0] + left[1] * 0.53))
-      const driftB = style.snow * (0.77 + 0.24 * Math.sin(right[0] + right[1] * 0.53))
-      const rimA: Vec = [left[0], ya - lip + driftA, left[1]]
-      const rimB: Vec = [right[0], yc - lip + driftB, right[1]]
-      b.quad([a[0], ya + style.snow, a[1]], [c[0], yc + style.snow, c[1]], rimB, rimA, SNOW)
-      b.quad(rimA, rimB, outerB, outerA, 0xdbe7f2)
-    } else b.quad(edgeA, edgeB, outerB, outerA, style.roof)
+    b.quad(edgeA, edgeB, outerB, outerA, style.roof)
     const model = b.style === 'Diorama'
     const thickness = model ? 0.32 : 0.145
     const fascia = model || b.style === 'Nordic' ? style.trim : style.wood
@@ -318,14 +308,7 @@ function eaves(wall: Wall, from: Point, to: Point, planes: Plane[], style: Desig
     b.quad(fasciaA, fasciaB, [c[0], yc - thickness, c[1]], [a[0], ya - thickness, a[1]], fascia)
     if (Math.abs(ya - yc) < 0.2 && wall.width > 2.4) {
       if (!model) b.beam(outerA, outerB, 0.104, 0.108, IRON)
-      if (style.snow && Math.abs(ya - yc) < 0.06) {
-        const run = Math.hypot(right[0] - left[0], right[1] - left[1])
-        for (let d = 0.83; d < run; d += 2.37) {
-          const t = d / run
-          b.blob(left[0] + (right[0] - left[0]) * t, ya + (yc - ya) * t - lip + style.snow * 0.41,
-            left[1] + (right[1] - left[1]) * t, 0.54, style.snow * 0.66, 0.14, SNOW, wall.yaw)
-        }
-      }
+      
       b.level = 2
       const foot = wall.at(0.23, base - style.height + 0.14, 0.135)
       const bend = wall.at(0.23, ya - 0.49, 0.135)
@@ -390,14 +373,7 @@ function dormer(wall: Wall, planes: Plane[], ring: Ring, x: number, style: Desig
     const rear = wall.at(edge, top - 0.11, back)
     b.quad(crest, lip, rear, wall.at(x, peak, back), style.roof)
     b.beam(crest, lip, 0.089, 0.11, style.trim)
-    if (style.snow) {
-      const cap = style.snow * 0.82
-      const a = wall.at(x, peak + cap, front + 0.18), c = wall.at(edge, top - 0.11 + cap, front + 0.18)
-      const d = wall.at(edge, top - 0.11 + cap, back)
-      b.quad(a, c, d, wall.at(x, peak + cap, back), SNOW)
-      b.quad(crest, lip, c, a, 0xdbe7f2)
-      b.quad(lip, rear, d, c, 0xdbe7f2)
-    }
+    
   }
   glazing(face, style, 0.89, foot + 0.82, 0.99, 1.03, false, random)
 }
@@ -418,7 +394,7 @@ function chimney(b: Batch, ring: Ring, planes: Plane[], span: Span, along: numbe
   }
   b.box(x, y - 0.99, z, 0.79, 2, 0.53, 0x944c37, yaw)
   b.box(x, y, z, 0.97, 0.18, 0.7, 0x664238, yaw)
-  if (style.snow) b.box(x, y + 0.13, z, 1.01, 0.099, 0.73, SNOW, yaw)
+  
   b.chimneys.push([x, y + 0.41, z])
   b.level = 1
   b.box(x, y - 0.21, z, 0.88, 0.11, 0.61, 0xbd7451, yaw)

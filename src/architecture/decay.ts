@@ -1,5 +1,5 @@
 import type { Batch, Vec } from '../batch'
-import { SNOW, type Design } from './design'
+import type { Design } from './design'
 import type { Wall } from './facade'
 
 export function brokenGlass(wall: Wall, x: number, y: number, w: number, h: number, random: () => number) {
@@ -59,8 +59,8 @@ function ivy(wall: Wall, floor: number, top: number, random: () => number) {
   const { width, b } = wall
   const direction = random() < 0.5 ? 1 : -1
   const start = direction > 0 ? 0.49 : width - 0.49
-  const colour = b.season === 'autumn' ? 0x86412a : 0x435828
-  const highlight = b.season === 'autumn' ? 0xc36a31 : 0x738a37
+  const colour = 0x435828
+  const highlight = 0x738a37
   let vine = wall.at(start, floor - 0.24, 0.18)
   const count = Math.ceil((top - floor) / 0.8)
   for (let i = 1; i <= count; i++) {
@@ -69,21 +69,21 @@ function ivy(wall: Wall, floor: number, top: number, random: () => number) {
     const y = floor + t * (top - floor)
     const next = wall.at(x, y, 0.25)
     b.level = 0
-    b.blob(...next, 0.48 + 0.54 * t, 0.73, 0.38, colour, wall.yaw)
+    b.garden(...next, 0.48 + 0.54 * t, 0.73, 0.38, colour, wall.yaw)
     b.level = 1
     b.beam(vine, next, 0.07, 0.064, 0x4d402b)
-    b.blob(...wall.at(x + direction * t * 0.72, y + 0.21, 0.47), 0.44, 0.5, 0.26, highlight, wall.yaw)
+    b.garden(...wall.at(x + direction * t * 0.72, y + 0.21, 0.47), 0.44, 0.5, 0.26, highlight, wall.yaw)
     vine = next
   }
   const reach = Math.min(width - 0.6, 2.1 + random() * 3.2)
   for (let u = 0.65; u < reach; u += 0.63) {
     const x = start + direction * u
     b.level = 0
-    b.blob(...wall.at(x, top - 0.08, 0.34), 0.67, 0.44, 0.42, colour, wall.yaw)
+    b.garden(...wall.at(x, top - 0.08, 0.34), 0.67, 0.44, 0.42, colour, wall.yaw)
     b.level = 1
     const drop = 0.38 + random() * 1.33
-    b.blob(...wall.at(x, top - drop / 2, 0.51), 0.24, drop / 2, 0.19, highlight, wall.yaw)
-    if (b.season === 'winter') b.blob(...wall.at(x, top + 0.27, 0.34), 0.54, 0.13, 0.32, SNOW, wall.yaw)
+    b.garden(...wall.at(x, top - drop / 2, 0.51), 0.24, drop / 2, 0.19, highlight, wall.yaw)
+    
   }
 }
 
@@ -95,7 +95,7 @@ export function sapling(b: Batch, root: Vec, height: number) {
   for (const sign of [-1, 1]) {
     const tip: Vec = [x + sign * 0.74, y + height - 0.69, z + sign * 0.39]
     b.beam([x + 0.14, y + height * 0.58, z - 0.17], tip, 0.074, 0.074, 0x62523a)
-    if (b.season !== 'winter') b.blob(...tip, 0.8, 0.92, 0.76, b.season === 'autumn' ? 0xac622e : 0x63833b)
+    b.garden(...tip, 0.8, 0.92, 0.76, 0x63833b)
   }
-  if (b.season !== 'winter') b.blob(...crown, 0.91, 1.14, 0.82, b.season === 'autumn' ? 0xd89538 : 0x8daa44)
+  b.garden(...crown, 0.91, 1.14, 0.82, 0x8daa44)
 }
