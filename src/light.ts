@@ -19,15 +19,20 @@ const astronomical = Math.sin(T.MathUtils.degToRad(18))
 
 export interface Sunlight {
   direction:T.Vector3
+  moonlight:T.Vector4 // unit direction, visible lunar strength
+  lamplight:number
   dusk:number // orange light at either horizon
   dark:number // fully blue night sky
   night:number // fraction of artificial light, including dusk
 }
 
 export function lighting(scene: T.Scene, lamps: Vec[]) {
-  const {dome,low,high,clouds,origin,drift,disk,moon,glow,sunlight,starFrame,stars,updateWeather} = skyDome()
+  const {dome,low,high,clouds,origin,drift,disk,moon,glow,sunlight,starFrame,stars,updateWeather,town} = skyDome()
+  const centre=new T.Vector2()
+  for (const [x,,z] of lamps) { centre.x+=x; centre.y+=z }
+  if (lamps.length) centre.divideScalar(lamps.length)
   let cloudMinute = -1
-  const skyLight:Sunlight = {direction:new T.Vector3(),dusk:0,dark:0,night:0}
+  const skyLight:Sunlight = {direction:new T.Vector3(),moonlight:new T.Vector4(0,0,0,0),lamplight:0,dusk:0,dark:0,night:0}
   const fog = new T.FogExp2(0xe1ecdf,0.0028)
   scene.fog = fog
   const sun = new T.DirectionalLight()
@@ -130,6 +135,8 @@ export function lighting(scene: T.Scene, lamps: Vec[]) {
       clouds.value.setHex(a.cloud).lerp(tint.setHex(b.cloud),dusk)
       clouds.value.lerp(weatherTint.setHex(0x8394a6).lerp(tint.setHex(0x182338),dark),cloud*cloud)
       fog.color.copy(low.value)
+      skyLight.moonlight.set(moon.value.x,moon.value.y,moon.value.z,
+        dark*(mode===2 ? 1 : ephemeris?.moonIllumination ?? 0)*T.MathUtils.smoothstep(moon.value.y,0,0.12)*(1-cloud*cloud))
     }
     const span = Math.min(290,Math.max(52,Math.ceil(distance/20)*20))
     // Reuse cached shadows until the sun moves about a tenth of a degree or the viewer moves a metre.
@@ -171,6 +178,10 @@ export function lighting(scene: T.Scene, lamps: Vec[]) {
       })
     }
     for (let i=0;i<points.length;i++) points[i].intensity = i<active ? skyLight.night*66 : 0
+    skyLight.lamplight=active ? skyLight.night*(1-T.MathUtils.smoothstep(nearest[0],4,100)) : 0
+    const dx=centre.x-center.x, dz=centre.y-center.z, length=Math.max(1,Math.hypot(dx,dz))
+    town.value.set(dx/length,dz/length,skyLight.dark*Math.min(1,lamps.length/32)
+      *T.MathUtils.smoothstep(length,0,90)/(1+length/900))
     return skyLight
   }
 }

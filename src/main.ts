@@ -15,6 +15,7 @@ import { exploration } from './explore'
 import { wildlife } from './wildlife'
 import { smallFauna } from './smallFauna'
 import { foreground } from './foreground'
+import { nightVision } from './night'
 import { beavers } from './beavers'
 import { waterMotion } from './waterMotion'
 import { journal,readJournal,writeJournal,validateJournal } from './journal'
@@ -123,6 +124,14 @@ async function show(district:District,survey:Blob) {
   const drive = railTraffic(scene,district)
   nav = new Navigation(canvas,district,scene)
   const explore = exploration(nav,district)
+  const vision=nightVision(scene)
+  const torch=document.querySelector<HTMLButtonElement>('#torch')!
+  let on=false
+  torch.onclick=()=>{
+    on=!on
+    torch.setAttribute('aria-pressed',String(on))
+    dirty=true
+  }
   const animals = wildlife(scene,district)
   const fauna = smallFauna(scene,district)
   const grass = foreground(scene,district)
@@ -172,6 +181,9 @@ async function show(district:District,survey:Blob) {
         break
       case 'KeyX':
         if (nav.mode==='walk' && !nav.underground.active) nav.doors.toggle()
+        break
+      case 'KeyL':
+        if (nav.mode==='walk') torch.click()
         break
       case 'KeyU':
         if (nav.mode==='walk') nav.underground.use()
@@ -256,7 +268,7 @@ async function show(district:District,survey:Blob) {
         lastHours = clock.hours
         sky = light(camera.position,anchor,range,lightingMode,state,lastHours)
         night = sky.night
-        illumination(night,state,lastHours)
+        illumination(night,state,lastHours,sky.moonlight)
         const fog = scene.fog as T.FogExp2
         fog.density = plan ? 0.00032 : (0.0028+0.0017*sky.dark)*Math.min(1,150/Math.max(1,range))
         // At full fog the footprint of a nearby street remains legible from above.
@@ -272,30 +284,34 @@ async function show(district:District,survey:Blob) {
         oldRange = range
         dirty = false
       }
+      const below=nav.underground.active, walking=nav.mode==='walk' && !shot
+      const hideTorch=!walking || (!below && !night && !on)
+      if (torch.hidden!==hideTorch) torch.hidden=hideTorch
+      vision(camera,walking,on,sky.dark,nav.doors.indoors ? 1 : sky.lamplight,elapsedDraw,below ? nav.underground.scene : scene)
       if (nav.underground.active) {
         nav.underground.daylight=1-night
         sound(camera,state,night,clock.hours,[])
         renderer.render(nav.underground.scene,camera)
       } else {
         nav.doors.illuminate(sky,state)
-      layers?.mark('landscape')
-      if (!shot) controls(camera)
-      storm(state,clock.hours,motionSeconds,camera.position,anchor,night,!!shot)
-      animate(motionSeconds,night,state)
-      layers?.mark('weather')
-      const outside=nav.mode==='walk' && !nav.doors.indoors
-      grass(camera,outside,motionSeconds,state,quality)
-      // Orthographic zoom changes the frustum, not its 800 m camera offset.
-      const voices=animals(elapsedDraw,state,plan ? anchor : camera.position,outside,outside && nav.sprinting)
-      fauna(state,clock.hours,motionSeconds,camera.position)
-      colony(state,motionSeconds,camera.position)
-      layers?.mark('fauna')
-      water(state,motionSeconds,camera.position,voices)
-      layers?.mark('water')
-      if (!shot) {
-        notes.observe(voices,state)
-        sound(camera,state,night,clock.hours,voices)
-      }
+        layers?.mark('landscape')
+        if (!shot) controls(camera)
+        storm(state,clock.hours,motionSeconds,camera.position,anchor,night,!!shot)
+        animate(motionSeconds,night,state)
+        layers?.mark('weather')
+        const outside=nav.mode==='walk' && !nav.doors.indoors
+        grass(camera,outside,motionSeconds,state,quality)
+        // Orthographic zoom changes the frustum, not its 800 m camera offset.
+        const voices=animals(elapsedDraw,state,plan ? anchor : camera.position,outside,outside && nav.sprinting)
+        fauna(state,clock.hours,motionSeconds,camera.position,lightingMode===2)
+        colony(state,motionSeconds,camera.position)
+        layers?.mark('fauna')
+        water(state,motionSeconds,camera.position,voices)
+        layers?.mark('water')
+        if (!shot) {
+          notes.observe(voices,state)
+          sound(camera,state,night,clock.hours,voices)
+        }
         photo.render(camera,quality.effects,!!shot)
       }
       layers?.mark('submit')

@@ -131,8 +131,11 @@ export function skyDome() {
     return rain.mul(streak.mul(0.95).add(0.25)).mul(altitude.smoothstep(85,150).oneMinus())
   }
   const rain = curtain(320).max(curtain(570)).mul(ray.y.smoothstep(-0.01,0.045))
+  // Amber skyglow hugs the bearing of the settlement, not the viewer.
+  const town=uniform(new T.Vector3())
+  const halo=bearing.dot(town.xy).saturate().pow(5).mul(ray.y.abs().mul(-9).exp()).mul(town.z)
   const material = new T.MeshBasicNodeMaterial({side:T.BackSide,fog:false,depthWrite:false})
-  material.colorNode = mix(background,low.mul(vec3(0.3,0.39,0.51)),rain)
+  material.colorNode = mix(background,low.mul(vec3(0.3,0.39,0.51)),rain).add(vec3(0.27,0.097,0.026).mul(halo))
   const dome = new T.Mesh(new T.SphereGeometry(1300,112,64),material)
 
   function updateWeather(env:Environment) {
@@ -148,5 +151,5 @@ export function skyDome() {
     }
     weather.needsUpdate = true
   }
-  return {dome,low,high,clouds,origin,drift,disk,moon,glow,sunlight,starFrame,stars,updateWeather}
+  return {dome,low,high,clouds,origin,drift,disk,moon,glow,sunlight,starFrame,stars,updateWeather,town}
 }

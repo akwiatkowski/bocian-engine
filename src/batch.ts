@@ -10,7 +10,7 @@ export type Level = 0 | 1 | 2 | 3 | 4
 export type Canopy = 'leaves' | 'needles' | 'spruce'
 export type TreePart = Canopy | 'limb' | 'bud'
 export type Shape = 'box' | 'blob' | 'cone' | 'window' | 'lamp' | 'pool' | 'face' | 'pavement' | TreePart
-  | 'garden' | 'pumpkin' | 'track' | 'rut' | 'wire'
+  | 'garden' | 'pumpkin' | 'track' | 'rut' | 'wire' | 'vehicle'
 export interface Crown { id: number; fork: Vec }
 export enum Cover { Grass, Sedge, Reed, Flower, Fern, Lily, WaterFlower, Moss, Mushroom, Litter }
 export const COVER_STRIDE = 9
@@ -164,6 +164,16 @@ export class Batch {
     this.instance(working ? 'lamp' : 'box',x,ground+4.1,z,0.35,0.54,0.35,working ? 0xffebb2 : 0x54605c)
     if (working) this.pool(x,ground,z,6)
     return working
+  }
+
+  vehicleLight(point:Vec,yaw:number,front:boolean) {
+    matrix.makeRotationY(yaw)
+    this.instance('vehicle',...point,0.37,0.17,0.065,front ? 0xffefbf : 0xee3011)
+  }
+
+  lowBeam(point:Vec,yaw:number) {
+    matrix.makeRotationY(yaw)
+    this.instance('pool',...point,1.35,1,3.8,0xffe6ae)
   }
 
   pool(x: number, y: number, z: number, radius: number) {

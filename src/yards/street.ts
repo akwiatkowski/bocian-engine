@@ -181,6 +181,8 @@ export function swing(w: Wall, y: number) {
 export function car(w: Wall, y: number, rng: Random) {
   const {b} = w
   const wagon = rng() < 0.54
+  // One in eight driveways has a car preparing to leave. Stable across seeks.
+  const leaving=!b.derelict && (Math.round(w.start[0]*17+w.start[1]*31)&7)===0
   const paint = b.style === 'Diorama' ? 0xf6b533 : PAINT[Math.floor(rng()*PAINT.length)]
   const body = b.derelict ? 0x874934 : paint
   const glass = b.derelict ? 0x312f2b : 0x405762
@@ -212,8 +214,14 @@ export function car(w: Wall, y: number, rng: Random) {
     b.beam(c,d,0.083,0.078,body)
     b.beam(w.at(low,y+0.9,-0.31),w.at(high,y+top,-0.34),0.081,0.089,IRON)
     w.box(0,y+0.408,side*2.03,1.82,0.159,0.169,IRON)
-    w.box(0.627*side,y+0.694,2.037,0.39,0.186,0.061,0xffedc2)
-    w.box(0.672*side,y+0.661,-2.043,0.33,0.236,0.052,0xc13724)
+    if (leaving) {
+      b.vehicleLight(w.at(0.627*side,y+0.694,2.037),w.yaw,true)
+      b.vehicleLight(w.at(0.672*side,y+0.661,-2.043),w.yaw,false)
+      b.lowBeam(w.at(0.83*side,y+0.12,5.1),w.yaw)
+    } else {
+      w.box(0.627*side,y+0.694,2.037,0.39,0.186,0.061,0xffedc2)
+      w.box(0.672*side,y+0.661,-2.043,0.33,0.236,0.052,0xc13724)
+    }
     b.level = 2
     w.box(0,y+0.502,side*2.124,0.481,0.108,0.023,0xefe9d9)
     w.box(side*0.945,y+0.989,0.808,0.259,0.122,0.144,body)

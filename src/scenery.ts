@@ -61,7 +61,7 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   pool.setAttribute('color',new T.BufferAttribute(fade,3))
   const blob=new T.IcosahedronGeometry(), cone=new T.ConeGeometry(1,1,6).toNonIndexed()
   cone.computeVertexNormals()
-  const primitives = { box, window:box, lamp:box, wire:box, pool, blob, cone, leaves:blob, needles:blob, spruce:cone,
+  const primitives = { box, window:box, lamp:box, vehicle:box, wire:box, pool, blob, cone, leaves:blob, needles:blob, spruce:cone,
     limb:box, bud:blob, garden:blob, pumpkin:blob, track:blob, rut:box }
   const lamp = new T.MeshLambertMaterial({emissive:0xffae51,emissiveIntensity:0})
   const pane = new T.MeshStandardNodeMaterial({roughness:0.38})
@@ -76,7 +76,8 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   const dark = new T.MeshLambertMaterial({color:0x54605c})
   const wire = new T.MeshPhongMaterial({shininess:48})
   const pavement = new T.MeshPhongMaterial({side:T.DoubleSide,vertexColors:true,shininess:27})
-  const materials = {box:climate.solid, cone:climate.solid, blob:climate.solid, face:climate.finish, pavement, window:pane,
+  const vehicle=new T.MeshBasicMaterial()
+  const materials = {box:climate.solid, cone:climate.solid, blob:climate.solid, face:climate.finish, pavement, window:pane, vehicle,
     lamp, wire, pool:spill, leaves:matte, needles:matte, spruce:matte, limb:matte, bud:matte,
     garden:climate.garden, pumpkin:climate.pumpkin, track:climate.track, rut:climate.rut}
   const stands: Stand[] = []
@@ -101,7 +102,8 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
     scene.add(group)
     return {x,z,level,group}
   })
-  const reflect = reflection(scene,water)
+  const moonlight=new T.Vector4(0,0,0,0)
+  const reflect = reflection(scene,water,moonlight)
   const canopy = vegetation(scene,stands,district)
   const shore = lakeLife(scene,district)
   const crops = agriculture(scene,district)
@@ -120,7 +122,9 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   const near = 55 + margin, middle = 145 + margin
   // Fractional clock ticks only change light, not tile visibility or vegetation.
   let powerRevision = -1, powerMinute = -1
-  function illumination(night:number, state:WorldState, hours=state.hours) {
+  function illumination(night:number, state:WorldState, hours=state.hours, moon?:T.Vector4) {
+    if (moon) moonlight.copy(moon)
+    vehicle.color.setScalar(0.65+night*2.7)
     climate.light.value = (1-night*0.8)*(0.78-0.18*state.weather.cloud)
     twilight.value = night*3.1
     clock.value = hours

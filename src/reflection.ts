@@ -13,7 +13,7 @@ export function setWaterTime(scene:T.Scene,seconds:number) {
 
 // One mirror for the nearest reach, not one extra scene pass per pond. Coplanar
 // tiles share it. A more distant reach at another level uses its own water colour.
-export function reflection(scene: T.Scene, water: T.Mesh[]) {
+export function reflection(scene: T.Scene, water: T.Mesh[], moonlight=new T.Vector4(0,0,0,0)) {
   const mirror = reflector({resolutionScale:0.4, bounces:false})
   mirror.target.rotation.x = -Math.PI/2
   scene.add(mirror.target)
@@ -68,7 +68,11 @@ export function reflection(scene: T.Scene, water: T.Mesh[]) {
   reflected.colorNode = waterColor.mul(vec3(0.48,0.6,0.64))
   reflected.normalNode = normal
   const gloss = algae.mul(0.68).add(site.g.mul(0.26)).oneMinus()
-  reflected.emissiveNode = mirror.rgb.mul(weight).mul(float(1).sub(strength.mul(0.32))).mul(gloss)
+  const moon=uniform(moonlight)
+  const glint=view.negate().reflect(surfaceNormal).dot(moon.xyz).smoothstep(0.994,0.99995)
+  const silver=vec3(0.56,0.76,1).mul(glint).mul(moon.w).mul(gloss)
+  reflected.emissiveNode = mirror.rgb.mul(weight).mul(float(1).sub(strength.mul(0.32))).mul(gloss).add(silver)
+  const plain=waterColor.add(silver)
   const reaches:{mesh:T.Mesh; original:T.Mesh['material']; sphere:T.Sphere}[] = []
   const localEye = new T.Vector3()
   let revision = -1, previous = -1
@@ -77,10 +81,10 @@ export function reflection(scene: T.Scene, water: T.Mesh[]) {
     while (reaches.length<water.length) {
       const mesh = water[reaches.length]
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere()
-      if (mesh.material instanceof T.MeshPhongNodeMaterial && mesh.material.colorNode!==waterColor) {
+      if (mesh.material instanceof T.MeshPhongNodeMaterial && mesh.material.colorNode!==plain) {
         mesh.material.normalNode = normal
         mesh.material.vertexColors = false
-        mesh.material.colorNode = waterColor
+        mesh.material.colorNode = plain
       }
       reaches.push({mesh, original:mesh.material, sphere:mesh.geometry.boundingSphere!})
     }

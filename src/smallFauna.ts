@@ -49,7 +49,7 @@ export function smallFauna(scene:T.Scene,district:District) {
   const patterns=Array.from({length:512},()=>({dx:(rand()-0.5)*3,dz:(rand()-0.5)*3,
     phase:rand()*TAU,rate:0.8+rand()*0.4,rank:rand(),swarm:rand()}))
   let revision=-1
-  return (state:WorldState,hours:number,seconds:number,eye:T.Vector3)=>{
+  return (state:WorldState,hours:number,seconds:number,eye:T.Vector3,manualNight=false)=>{
     draw.reset()
     const {day,environment:env,weather}=state
     // Model B: lowland Polish activity windows and relative abundance, not counts.
@@ -62,9 +62,9 @@ export function smallFauna(scene:T.Scene,district:District) {
         if (field.crop==='meadow') meadow[i+1]=state.plants.growth('meadow',state,field.offsetDays).bloom
       }
     }
-    const sun=solarElevation(hours,state.location), light=clamp(sun*5)
+    const sun=manualNight ? -0.2 : solarElevation(hours,state.location), light=clamp(sun*5)
     const dusk=1-Math.abs(2*light-1)
-    const evening=day>=151 && day<181 && hours%24>=16 ? clamp((0.13-sun)*10) : 0
+    const evening=day>=151 && day<181 && (manualNight || hours%24>=16) ? clamp((0.13-sun)*10) : 0
     const summer=clamp((day-95)/30)*clamp((285-day)/35)
     const east=Math.round((eye.x+RANGE)/STEP), south=Math.round((eye.z+RANGE)/STEP)
     for (let j=south-SIDE+1;j<=south;j++) for (let i=east-SIDE+1;i<=east;i++) {
