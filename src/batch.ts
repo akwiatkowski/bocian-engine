@@ -9,7 +9,7 @@ export type Level = 0 | 1 | 2 | 3 | 4
 export type Canopy = 'leaves' | 'needles' | 'spruce'
 export type TreePart = Canopy | 'limb' | 'bud'
 export type Shape = 'box' | 'blob' | 'cone' | 'window' | 'lamp' | 'pool' | 'face' | 'pavement' | TreePart
-  | 'garden' | 'pumpkin' | 'track' | 'rut'
+  | 'garden' | 'pumpkin' | 'track' | 'rut' | 'wire'
 export interface Crown { id: number; fork: Vec }
 export enum Cover { Grass, Sedge, Reed, Flower, Fern, Lily, WaterFlower, Moss, Mushroom, Litter }
 export const COVER_STRIDE = 9
@@ -121,7 +121,7 @@ export class Batch {
     this.instance('box', x, y, z, w, h, d, color)
   }
 
-  beam(a: Vec, b: Vec, width: number, depth: number, color: number, tree?: Crown, shape:'box'|'rut'='box') {
+  beam(a: Vec, b: Vec, width: number, depth: number, color: number, tree?: Crown, shape:'box'|'rut'|'wire'='box') {
     along.set(b[0]-a[0], b[1]-a[1], b[2]-a[2])
     const length = along.length()
     if (!length) return
@@ -153,9 +153,15 @@ export class Batch {
     this.instance(this.derelict ? 'box' : 'window', x, y, z, w, h, d, this.derelict ? 0x233134 : color)
   }
 
-  lamp(x:number, y:number, z:number) {
+  lamp(x:number, ground:number, z:number) {
+    // Model B: about one fixture in sixteen has a failed bulb. Use the same
+    // centimetre site key as buildings, independent of placement order.
+    const key = Math.imul(Math.round(x*100),73856093) ^ Math.imul(Math.round(z*100),19349663)
+    const working = !this.derelict && (key>>>28)!==15
     matrix.identity()
-    this.instance(this.derelict ? 'box' : 'lamp',x,y,z,0.35,0.54,0.35,this.derelict ? 0x54605c : 0xffebb2)
+    this.instance(working ? 'lamp' : 'box',x,ground+4.1,z,0.35,0.54,0.35,working ? 0xffebb2 : 0x54605c)
+    if (working) this.pool(x,ground,z,6)
+    return working
   }
 
   pool(x: number, y: number, z: number, radius: number) {

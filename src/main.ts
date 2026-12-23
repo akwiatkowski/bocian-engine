@@ -196,7 +196,7 @@ function show(district: District) {
         lastHours = clock.hours
         const sky = light(camera.position,anchor,range,lightingMode,state,lastHours)
         night = sky.night
-        illumination(night,state)
+        illumination(night,state,lastHours)
         const fog = scene.fog as T.FogExp2
         fog.density = plan ? 0.00032 : (0.0028+0.0017*sky.dark)*Math.min(1,150/Math.max(1,range))
         // At full fog the footprint of a nearby street remains legible from above.

@@ -161,6 +161,7 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
       runs.push({points,length})
     }
   }
+  drawCulverts(b,world.waterways,bridges)
   for (const { area, path } of world.platforms) {
     drawPlatform(b, grid, grade, path, area)
     const raise = (i: number) => {
@@ -261,6 +262,53 @@ function drawBridge(b: Batch, a: Section, c: Section, half: number, top: number,
   }
 }
 
+// render3d supplies waterways, not culvert tags. Fit a low box under actual
+// road/rail crossings of narrow ditches, never under a parallel bank road.
+// Leave the bore open: the routed stream itself rises past the depth boards
+// and fills the opening, without a second water surface or a flooded deck.
+function drawCulverts(b:Batch, waterways:World['waterways'], bridges:Deck[]) {
+  const built: Point[] = []
+  b.level = 0
+  for (const {width,path} of waterways) {
+    if (width>4) continue // m; wider channels retain the open bridge
+    for (let i=1;i<path.length;i++) {
+      const [x,z] = path[i-1]
+      const vx = path[i][0]-x, vz = path[i][1]-z
+      const length = Math.hypot(vx,vz)
+      if (!length) continue
+      for (const {start:[ax,az],end:[bx,bz],halfWidth,y,endY=y} of bridges) {
+        const dx = bx-ax, dz = bz-az
+        const cross = dx*vz-dz*vx
+        if (!cross) continue
+        const t = ((x-ax)*vz-(z-az)*vx)/cross
+        const u = ((x-ax)*dz-(z-az)*dx)/cross
+        if (t<0 || t>1 || u<0 || u>1) continue
+        const cx = ax+dx*t, cz = az+dz*t
+        // Adjacent spans can share the crossing node. At very shallow
+        // angles the ditch follows the embankment; keep the open span.
+        const skew = Math.abs(cross)/(length*Math.hypot(dx,dz))
+        if (skew<0.45 || built.some(([a,c])=>(cx-a)**2+(cz-c)**2<1)) continue
+        built.push([cx,cz])
+        const deck = y+(endY-y)*t, yaw = Math.atan2(vx,vz)
+        const run = halfWidth/skew+0.7, wall = width/2+0.12
+        // Metres below deck. Terrain leaves at least 1.35 m above the
+        // surveyed stream; a 0.6-0.8 m rise reaches the concrete soffit.
+        b.box(cx,deck-0.58,cz,width+0.48,0.42,run*2,0x89887d,yaw)
+        for (const side of [-wall,wall]) {
+          const px = cx+side*vz/length, pz = cz-side*vx/length
+          b.box(px,deck-1.42,pz,0.24,1.3,run*2,0x77736a,yaw)
+          for (const end of [-run-0.02,run+0.02]) {
+            for (let mark=0;mark<8;mark++) {
+              b.box(px+end*vx/length,deck-0.84-mark*0.1,pz+end*vz/length,0.16,0.1,0.04,
+                mark%2 ? 0xf1e8cb : 0xb3452b,yaw)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 // Model choices in metres, scaled to the spans of Polish 3 kV lines. Stagger
 // spreads contact across the collector shoe instead of wearing one groove.
 const MAST_SPACING = 42, STAGGER = 0.18, SYSTEM_HEIGHT = 1.35, SAG = 0.46
@@ -287,11 +335,11 @@ function drawOverhead(b: Batch, sections: Section[], zone: Height) {
       const lower = section.point(x,CONTACT)
       const upper = section.point(x,CONTACT+SYSTEM_HEIGHT-4*SAG*t*(1-t))
       b.level = 0
-      b.beam(contact,lower,0.041,0.041,WIRE)
+      b.beam(contact,lower,0.041,0.041,WIRE,undefined,'wire')
       b.level = 1
-      b.beam(messenger,upper,0.035,0.035,WIRE)
+      b.beam(messenger,upper,0.035,0.035,WIRE,undefined,'wire')
       if (section.distance-lastDrop >= 5 || j === i) { // m, dropper interval
-        b.beam(upper,lower,0.026,0.026,WIRE)
+        b.beam(upper,lower,0.026,0.026,WIRE,undefined,'wire')
         lastDrop = section.distance
       }
       contact = lower
@@ -315,11 +363,11 @@ function drawMast(b: Batch, section: Section, offset: number, zone: Height) {
     b.level = 0
     b.box(x,y+height/2,z,0.22,height,0.24,0x758281)
     b.box(x,y+0.32,z,0.48,0.82,0.48,PAVING.concrete)
-    b.beam(arm,top,0.10,0.11,PAVING.steel)
-    b.beam(brace,top,0.075,0.075,PAVING.steel)
+    b.beam(arm,top,0.10,0.11,PAVING.steel,undefined,'wire')
+    b.beam(brace,top,0.075,0.075,PAVING.steel,undefined,'wire')
     b.level = 1
-    b.beam(top,wire,0.052,0.052,WIRE)
-    b.beam([x,wire[1]+0.34,z],wire,0.064,0.064,PAVING.steel)
+    b.beam(top,wire,0.052,0.052,WIRE,undefined,'wire')
+    b.beam([x,wire[1]+0.34,z],wire,0.064,0.064,PAVING.steel,undefined,'wire')
     b.box(x,y+2.2,z,0.25,0.32,0.27,PAVING.rumble)
     for (const joint of [arm,brace]) {
       const end: Vec = [x+(top[0]-x)*0.12,joint[1]+(top[1]-joint[1])*0.12,z+(top[2]-z)*0.12]

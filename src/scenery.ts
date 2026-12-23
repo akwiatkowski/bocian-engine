@@ -9,6 +9,7 @@ import type { Quality } from './quality'
 import { surfaces } from './surfaces'
 import { agriculture } from './fields'
 import { exposure } from './exposure'
+import { coatWires, powerOut } from './infrastructure'
 import type { WorldState } from './simulation/contracts'
 
 // One upload per RGB value, including the sRGB -> linear colour conversion.
@@ -59,7 +60,7 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   pool.setAttribute('color',new T.BufferAttribute(fade,3))
   const blob=new T.IcosahedronGeometry(), cone=new T.ConeGeometry(1,1,6).toNonIndexed()
   cone.computeVertexNormals()
-  const primitives = { box, window:box, lamp:box, pool, blob, cone, leaves:blob, needles:blob, spruce:cone,
+  const primitives = { box, window:box, lamp:box, wire:box, pool, blob, cone, leaves:blob, needles:blob, spruce:cone,
     limb:box, bud:blob, garden:blob, pumpkin:blob, track:blob, rut:box }
   const lamp = new T.MeshLambertMaterial({emissive:0xffae51,emissiveIntensity:0})
   const pane = new T.MeshStandardNodeMaterial({roughness:0.38})
@@ -71,11 +72,15 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   pane.emissiveNode = vec3(1,0.42,0.095).mul(occupied).mul(twilight)
   const spill = new T.MeshBasicMaterial({vertexColors:true,transparent:true,blending:T.AdditiveBlending,depthWrite:false,fog:false})
   const matte = new T.MeshLambertMaterial()
+  const dark = new T.MeshLambertMaterial({color:0x54605c})
+  const wire = new T.MeshPhongMaterial({shininess:48})
   const pavement = new T.MeshPhongMaterial({side:T.DoubleSide,vertexColors:true,shininess:27})
   const materials = {box:climate.solid, cone:climate.solid, blob:climate.solid, face:climate.finish, pavement, window:pane,
-    lamp, pool:spill, leaves:matte, needles:matte, spruce:matte, limb:matte, bud:matte,
+    lamp, wire, pool:spill, leaves:matte, needles:matte, spruce:matte, limb:matte, bud:matte,
     garden:climate.garden, pumpkin:climate.pumpkin, track:climate.track, rut:climate.rut}
   const stands: Stand[] = []
+  const wires: {mesh:T.InstancedMesh; beams:Float32Array}[] = []
+  const circuits: {x:number; z:number; mesh:T.Mesh; material:T.Material}[] = []
   const water: T.Mesh[] = []
   const tiles = district.tiles.map(({x,z,level,parts,sites}: Tile) => {
     const group = new T.Group()
@@ -85,6 +90,8 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
         ? faces(data,material) : instances(data,primitives[shape],material)
       mesh.castShadow = shape !== 'pool' && shape !== 'window'
       mesh.receiveShadow = shape !== 'pool'
+      if (shape==='lamp' || shape==='window' || shape==='pool') circuits.push({x,z,mesh,material})
+      if (shape==='wire' && mesh instanceof T.InstancedMesh) wires.push({mesh,beams:data})
       if (mesh instanceof T.InstancedMesh && (shape==='leaves' || shape==='needles' || shape==='spruce' || shape==='limb' || shape==='bud')) {
         stands.push({shape,x,z,mesh,sites:sites![shape]!})
       }
@@ -104,16 +111,27 @@ export function scenery(scene: T.Scene, district: District, initial:WorldState) 
   function environment(state:WorldState) {
     ground(state)
     climate.update(state)
+    for (const {mesh,beams} of wires) coatWires(mesh,beams,state)
   }
   const margin = TILE / Math.SQRT2
   const near = 55 + margin, middle = 145 + margin
   // Fractional clock ticks only change light, not tile visibility or vegetation.
-  function illumination(night:number, state:WorldState) {
+  let powerRevision = -1, powerMinute = -1
+  function illumination(night:number, state:WorldState, hours=state.hours) {
     climate.light.value = (1-night*0.8)*(0.78-0.18*state.weather.cloud)
     twilight.value = night*3.1
     lamp.emissiveIntensity = night*3.5
     spill.visible = night > 0
     spill.opacity = night*0.52
+    const minute = Math.floor(hours*60)
+    if (powerRevision===state.revision && powerMinute===minute) return
+    powerRevision = state.revision
+    powerMinute = minute
+    for (const {mesh,x,z,material} of circuits) {
+      const outage = powerOut(state,x,z)
+      if (material===spill) mesh.visible = !outage
+      else mesh.material = outage ? dark : material
+    }
   }
   function detail(camera:T.Camera, eye:T.Vector3, altitude:number, state:WorldState, quality:Quality) {
     reflect(eye,quality.reflections,state)

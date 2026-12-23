@@ -37,19 +37,19 @@ export function center(ring: Ring): Point {
 }
 
 export function buildSettlement(world: World, land: Land, b: Batch) {
-  const lights: Vec[] = [], walls: Ring[] = []
+  const poles: Vec[] = [], lights: Vec[] = [], walls: Ring[] = []
   const limit = world.sizeMeters/2
   const valid = (x: number, z: number) => Math.abs(x) < limit && Math.abs(z) < limit
   function lamp(x: number, z: number) {
-    if (!valid(x, z) || lights.some(p => (p[0]-x)**2 + (p[2]-z)**2 < 12**2)) return
+    if (!valid(x, z) || poles.some(p => (p[0]-x)**2 + (p[2]-z)**2 < 12**2)) return
     const y = land.height(x,z)
-    lights.push([x,y+4,z])
+    const point: Vec = [x,y+4,z]
+    poles.push(point)
     b.level = 1
     b.box(x,y+2,z,0.12,4,0.12,iron)
     b.box(x,y+0.38,z,0.25,0.85,0.25,iron)
-    b.lamp(x,y+4.1,z)
+    if (b.lamp(x,y,z)) lights.push(point)
     b.cone(x,y+4.5,z,0.42,0.32,iron)
-    b.pool(x,y,z,6)
     b.level = 2
     for (const side of [-1,1]) b.box(x+0.17*side,y+4.1,z,0.04,0.56,0.39,iron)
     b.box(x,y+3.83,z,0.46,0.1,0.46,iron)

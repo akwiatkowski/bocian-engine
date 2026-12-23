@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { mix, mx_noise_float, positionLocal, texture, time as elapsed, uniform, varying, vec3 } from 'three/tsl'
 import type { Vec } from './batch'
+import { powerOut } from './infrastructure'
 import { astronomy } from './simulation/astronomy'
 import { cell, type WorldState } from './simulation/contracts'
 
@@ -94,6 +95,8 @@ export function lighting(scene: T.Scene, lamps: Vec[]) {
   const points = Array.from({length:Math.min(4,lamps.length)},()=>new T.PointLight(0xffbb69,0,16))
   for (const point of points) scene.add(point)
   const oldEye = new T.Vector3(Infinity,0,Infinity)
+  const nearest = new Float64Array(points.length)
+  let active = 0
   let previous = -1, revision = -1, reach = -1, previousHour = -1, previousCell = -1
   const tint = new T.Color(), weatherTint = new T.Color()
   return (eye:T.Vector3, center:T.Vector3, distance:number, mode:number, state:WorldState, hours:number) => {
@@ -103,7 +106,8 @@ export function lighting(scene: T.Scene, lamps: Vec[]) {
     const site = cell(env,center.x,center.z)
     origin.value.set(center.x,center.z)
     const minute = Math.floor(hours*60)
-    if (revision!==state.revision || minute!==cloudMinute) {
+    const weatherChanged = revision!==state.revision || minute!==cloudMinute
+    if (weatherChanged) {
       cloudMinute = minute
       if (!cloudMap.image.data) {
         cloudMap.image = {data:new Uint8Array(env.cloud.length),width:env.cols,height:env.rows}
@@ -176,7 +180,6 @@ export function lighting(scene: T.Scene, lamps: Vec[]) {
       clouds.value.setHex(a.cloud).lerp(tint.setHex(b.cloud),dusk)
       clouds.value.lerp(weatherTint.setHex(0x8394a6).lerp(tint.setHex(0x182338),dark),cloud*cloud)
       fog.color.copy(low.value)
-      for (const point of points) point.intensity = skyLight.night*66
     }
     const span = Math.min(290,Math.max(52,Math.ceil(distance/20)*20))
     // Reuse cached shadows until the sun moves about a tenth of a degree or the viewer moves a metre.
@@ -194,11 +197,29 @@ export function lighting(scene: T.Scene, lamps: Vec[]) {
       sun.position.copy(sun.target.position).addScaledVector(direction,sun.shadow.camera.far/2)
       sun.shadow.needsUpdate = true
     }
+    // Keep at most four live sources. Reassign them even at a stationary
+    // camera when a circuit trips or comes back on under a moving front.
+    if (weatherChanged) oldEye.x = Infinity
     if (skyLight.night && points.length && eye.distanceToSquared(oldEye)>4) {
       oldEye.copy(eye)
-      const nearest = lamps.slice().sort((a,b) => (a[0]-eye.x)**2+(a[2]-eye.z)**2 - (b[0]-eye.x)**2-(b[2]-eye.z)**2)
-      points.forEach((point,i) => point.position.fromArray(nearest[i]))
+      nearest.fill(Infinity)
+      active = 0
+      for (const lamp of lamps) {
+        const [x,,z] = lamp
+        const d = (x-eye.x)**2+(z-eye.z)**2
+        let i = points.length-1
+        if (d>=nearest[i] || powerOut(state,x,z)) continue
+        while (i>0 && d<nearest[i-1]) {
+          nearest[i] = nearest[i-1]
+          points[i].position.copy(points[i-1].position)
+          i--
+        }
+        nearest[i] = d
+        points[i].position.fromArray(lamp)
+        if (active<points.length) active++
+      }
     }
+    for (let i=0;i<points.length;i++) points[i].intensity = i<active ? skyLight.night*66 : 0
     return skyLight
   }
 }
