@@ -11,6 +11,7 @@ import { buildBuildings } from './buildings'
 import { buildDiscoveries } from './discoveries'
 import type { Entrance } from './entrance'
 import { buildNature } from './nature'
+import { buildSurvey } from './survey'
 import { buildSettlement, center, nearestRoad } from './settlement'
 import { buildTerrain, type Deck, type Land, Zone } from './terrain'
 import { buildBanks } from './banks'
@@ -144,6 +145,7 @@ export function generate(world: World, style: Style) {
     entrances.push(...remote.entrances)
     walls.push(...remote.wallsXZ)
   }
+  buildSurvey(world,land,b)
   buildNature(world,land,b)
   trails(world,land,b)
   const {cols, rows, resolution} = world.terrain

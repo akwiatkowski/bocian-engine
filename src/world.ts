@@ -1,4 +1,5 @@
 import type { Climate } from './simulation/contracts'
+import type { SurveyLayers } from './survey'
 
 // Miasteczko render3d: metres relative to the cell centre, x east, z south.
 export type Point = [number, number]
@@ -14,7 +15,7 @@ export interface Building {
   roofColour: string | null
   buildingMaterial: string | null
 }
-export interface World {
+export interface World extends SurveyLayers {
   name: string
   lat?: number
   lon?: number

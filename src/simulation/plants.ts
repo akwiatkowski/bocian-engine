@@ -134,7 +134,7 @@ export function fieldsFor(world:World):FieldSite[] {
     }
     const rng = random(seed)
     const offsetDays = Math.floor(rng()*17)-8
-    const crop = taggedCrop(world.crops?.[index]) ?? crops[Math.floor(rng()*crops.length)]
+    const crop = taggedCrop(world.farmlandCrops?.[index]) ?? taggedCrop(world.crops?.[index]) ?? crops[Math.floor(rng()*crops.length)]
     return {crop,offsetDays,ring}
   })
 }

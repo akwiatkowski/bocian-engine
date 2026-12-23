@@ -1,5 +1,7 @@
 import { Cover, type Batch, type Crown, type Vec } from './batch'
-import type { Species as Plant } from './simulation/contracts'
+import { Grid } from './land/grid'
+import type { Species as Plant, TreeSite } from './simulation/contracts'
+import { plantRows, powerPath, type TreeAttrs } from './survey'
 import { Zone, type Land } from './terrain'
 import { inside, random, type World } from './world'
 
@@ -74,9 +76,22 @@ const TAU = Math.PI * 2
 const BLOCKED = Zone.Road | Zone.Building | Zone.Rail | Zone.Water
 const WET = Zone.Marsh | Zone.Shore
 
+// Match both OSM binomials and common names to the available crown models.
+function taggedSpecies(tag: string | null | undefined) {
+  switch (tag?.toLowerCase().trim().split(' ')[0]) {
+    case 'abies': case 'picea': case 'spruce': case 'fir': return SPRUCE
+    case 'pinus': case 'pine': return PINE
+    case 'betula': case 'birch': return BIRCH
+    case 'quercus': case 'oak': return OAK
+    case 'alnus': case 'alder': return ALDER
+    case 'malus': case 'pyrus': case 'prunus': case 'fruit': case 'apple': case 'apples':
+    case 'pear': case 'pears': case 'cherry': case 'cherries': case 'plum': case 'plums': return FRUIT
+  }
+}
+
 export function buildNature(world: World, land: Land, b: Batch) {
-  plantTrees(world, land, b)
-  plantGroundCover(world.sizeMeters, land, b)
+  const cultivated = plantTrees(world, land, b)
+  plantGroundCover(world.sizeMeters, land, b, cultivated)
   b.level = 0
 }
 
@@ -109,11 +124,24 @@ function plantTrees(world: World, land: Land, b: Batch) {
   // Padded metre grid: mapped trunks reserve the same space as generated ones,
   // but are never rejected just because another mapped tree is close.
   const stride = Math.ceil(size) + 5
-  const occupied = new Uint8Array(stride * stride)
-  for (const [x, z] of world.trees) plant(x, z, true, 0)
-  for (let z = -half; z < half; z += step) {
-    for (let x = -half; x < half; x += step) plant(x + step * place(), z + step * place(), false, place())
+  const grid = new Grid(stride, stride, 1)
+  const occupied = new Uint8Array(grid.length)
+  for (const tree of b.trees) reserve(indexAt(tree.x, tree.z))
+  world.trees.forEach(([x, z], i) => plant(x, z, 'tree', world.treeAttrs?.[i]))
+  for (const line of world.powerLines ?? []) grid.stroke(powerPath(line), 4, i => { occupied[i] = 1 })
+  plantRows(world, b, plant)
+  // Keep the managed clearings out of wild vegetation without reclassifying
+  // a pitch as a road or a vineyard as an annual crop in the terrain model.
+  for (const rings of [world.pitches, world.orchards, world.vineyards, world.allotments]) {
+    for (const ring of rings ?? []) {
+      grid.fill(ring, i => { occupied[i] = 2 })
+      grid.stroke(ring, 1.5, i => { occupied[i] = 2 }, true)
+    }
   }
+  for (let z = -half; z < half; z += step) {
+    for (let x = -half; x < half; x += step) plant(x + step * place(), z + step * place(), undefined, undefined, place())
+  }
+  return (x: number, z: number) => occupied[indexAt(x, z)] === 2
 
   function indexAt(x: number, z: number) {
     return (Math.floor(z + half) + 2) * stride + Math.floor(x + half) + 2
@@ -121,14 +149,15 @@ function plantTrees(world: World, land: Land, b: Batch) {
 
   function reserve(index: number) {
     for (let row = index - 2 * stride; row <= index + 2 * stride; row += stride) {
-      occupied.fill(1, row - 2, row + 3)
+      for (let i = row - 2; i <= row + 2; i++) if (!occupied[i]) occupied[i] = 1
     }
   }
 
-  function plant(x: number, z: number, mapped: boolean, roll: number) {
+  function plant(x: number, z: number, source: TreeSite['source'], attrs?: TreeAttrs | null, roll = 0) {
     if (Math.abs(x) > half || Math.abs(z) > half) return
     const index = indexAt(x, z)
-    if (!mapped && occupied[index]) return
+    if (source !== 'tree' && occupied[index]) return
+    const mapped = !!source
     const zone = land.zone(x, z)
     if (zone & BLOCKED) return
     const forest = !!(zone & Zone.Forest)
@@ -159,8 +188,14 @@ function plantTrees(world: World, land: Land, b: Batch) {
       }
     }
     const mix = patch(z * 0.074, -x * 0.074)
+    const tagged = attrs && (taggedSpecies(attrs.species) ?? taggedSpecies(attrs.genus))
+    const leaf = attrs?.leafType ?? attrs?.leaf
     let species: Species
-    if (wet) species = ALDER
+    if (tagged) species = tagged
+    else if (source === 'orchard') species = FRUIT
+    else if (leaf === 'needleleaf') species = rand() < woods.spruce ? SPRUCE : PINE
+    else if (leaf === 'broadleaf' || leaf === 'broadleaved') species = wet ? ALDER : OAK
+    else if (wet) species = ALDER
     else if (rand() < needles + 0.38 * (mix - 0.5)) species = rand() < woods.spruce + 0.55 * (0.5 - grove) ? SPRUCE : PINE
     else if ((!forest || grove < woods.gap + 0.18) && rand() < woods.fruit) species = FRUIT
     else species = rand() < (b.style === 'Nordic' ? 0.87 : 0.36) ? BIRCH : OAK
@@ -171,7 +206,10 @@ function plantTrees(world: World, land: Land, b: Batch) {
     if (b.style === 'Diorama') scale *= 0.78
     if (b.style === 'Rewilded') scale *= 1.16
     if (b.style === 'Nordic' && species === SPRUCE) scale *= 1.15
-    const height = species.height * scale
+    // OSM height is in metres; tagged measurements take priority over art direction.
+    const metres = typeof attrs?.height === 'string' ? Number(attrs.height.trim().replace(/\s*m$/i, '')) : attrs?.height
+    const measured = metres && metres > 0 && Number.isFinite(metres) ? metres : undefined
+    const height = measured ?? (source === 'orchard' ? 4.5 : species.height) * scale
     let radius = height * species.spread * (0.86 + 0.32 * rand())
     if (b.style === 'Diorama' || (b.style === 'Heritage' && species === OAK)) radius *= 1.35
     if (nearby(land, half, x, z, radius) & (Zone.Building | Zone.Rail)) return
@@ -179,7 +217,12 @@ function plantTrees(world: World, land: Land, b: Batch) {
     const dead = !mapped && forest && !wet && rand() < woods.dead
     if (dead && rand() < 0.56 && windfall(x, y, z, rand)) return
     reserve(index)
-    growTree(b, land, x, y, z, species, height, radius, dead, rand)
+    const tree = growTree(b, land, x, y, z, species, height, radius, dead, rand)
+    if (source && tree) {
+      tree.source = source
+      if (tagged) tree.taggedSpecies = true
+      if (measured) tree.taggedHeight = true
+    }
   }
 
   function windfall(x: number, y: number, z: number, rand: Random) {
@@ -286,6 +329,7 @@ function growTree(b: Batch, land: Land, x: number, y: number, z: number, species
   const tree = b.tree(x, z, species.kind, height, radius, top, Math.floor(rand() * 13) - 6)
   if (species === SPRUCE) spruce(b, tree, crown, radius, yaw, rand)
   else spreadingCrown(b, tree, species, crown, radius, yaw, trunk, rand)
+  return b.trees[tree.id]
 }
 
 function spruce(b: Batch, tree: Crown, crown: number, radius: number, yaw: number, rand: Random) {
@@ -389,7 +433,7 @@ function fallenLog(b: Batch, land: Land, x: number, y: number, z: number, endX: 
   if (!(land.zone(u, v) & BLOCKED)) mushrooms(b, u, land.height(u, v), v, rand)
 }
 
-function plantGroundCover(size: number, land: Land, b: Batch) {
+function plantGroundCover(size: number, land: Land, b: Batch, cultivated: (x: number, z: number) => boolean) {
   const half = size / 2
   const place = random(80192), rand = random(65431)
   const step = 2.1 // metres between candidate clumps
@@ -399,7 +443,7 @@ function plantGroundCover(size: number, land: Land, b: Batch) {
       const x = col + step * place(), z = row + step * place()
       if (x > half || z > half) continue
       const zone = land.zone(x, z)
-      if (zone & (BLOCKED | Zone.Farm)) continue
+      if (zone & (BLOCKED | Zone.Farm) || cultivated(x, z)) continue
       const wet = !!(zone & WET)
       const forest = !!(zone & Zone.Forest)
       const cover = patch(x * 0.29, z * 0.29)

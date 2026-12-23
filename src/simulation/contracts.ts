@@ -102,7 +102,12 @@ export interface Growth {
 export interface PlantModel {
   growth(kind: Species | Crop, state: WorldState, offsetDays: number): Growth
 }
-export interface TreeSite { x:number; z:number; species: Species; offsetDays:number; height?:number; radius?:number }
+export interface TreeSite {
+  x:number; z:number; species: Species; offsetDays:number; height?:number; radius?:number
+  source?: 'tree' | 'treeRow' | 'orchard'
+  taggedSpecies?: boolean
+  taggedHeight?: boolean
+}
 export interface FieldSite { crop: Crop; offsetDays:number; ring:[number,number][] }
 // render3d bundles carry climatological normals, not dated observations.
 type Normals = (number | null)[]
