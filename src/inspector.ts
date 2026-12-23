@@ -6,7 +6,7 @@ import { historyView, measurement, scalarLabels } from './historyView'
 import { cell, type Environment, type TreeSite, type Weather, type WorldState } from './simulation/contracts'
 import type { Simulation } from './simulation/engine'
 import type { Scalar } from './simulation/history'
-import { GRASS_COVER, siteGrowth, successionStage, treeAge } from './simulation/succession'
+import { forestStage, GRASS_COVER, siteGrowth, successionStage, treeAge } from './simulation/succession'
 
 const layers = {
   ...scalarLabels,
@@ -32,6 +32,7 @@ const scales:Record<Scalar,string[]> = {
 }
 const colors:Record<string,string> = {
   rewilded:'#59865b',
+  'Standing deadwood':'#a48570', 'Decaying deadwood':'#75665c',
   birch:'#c7ef74', oak:'#de8546', fruit:'#ffb2da', alder:'#5fcfc1', pine:'#79a1ff', spruce:'#b38de5',
   wheat:'#efc066', maize:'#8dc653', rapeseed:'#f9fa61', potato:'#c58994', meadow:'#55c5b5',
   dormant:'#a29387', evergreen:'#34958b', 'new shoots':'#c6f971', flowering:'#ffb1e3', fruiting:'#ed724b',
@@ -325,7 +326,7 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement,eng
       for (const site of trees) {
         const u = (site.x-west)/metres, v = (site.z-north)/metres
         if (u<0 || v<0 || u>width || v>width) continue
-        const label = key==='trees' ? site.species : state.plants.growth(site.species,state,site.offsetDays).stage
+        const label = key==='trees' ? site.species : siteGrowth(site,state,cell(environment,site.x,site.z)).stage
         categories.add(label)
         context.fillStyle = colors[label]
         const radius = Math.max(1.7,(site.radius ?? 2)/metres)
@@ -368,8 +369,8 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement,eng
       name = `${id} · ${kind}`
       title.textContent = retired ? `${id} · former ${kind} · ${growth.stage}` : `${name} · ${growth.stage}`
       const detail = document.createElement('p')
-      const height = isTree && specimen.height ? `${specimen.height.toFixed(1)} m tall` : `${percent(growth.height)} of mature height`
-      const age = isTree ? `Est. ${measurement('age',treeAge(specimen,state.hours))} · ` : ''
+      const height = isTree && specimen.height ? `${specimen.height.toFixed(1)} m at baseline` : `${percent(growth.height)} of mature height`
+      const age = isTree ? `${forestStage(specimen,state.hours)} · Est. ${measurement('age',treeAge(specimen,state.hours))} · ` : ''
       detail.textContent = `${age}${height} · cover ${percent(growth.density)} · bloom ${percent(growth.bloom)} · fruit ${percent(growth.fruit)} · timing ${specimen.offsetDays>0?'+':''}${specimen.offsetDays} d`
       plant.append(title,detail)
     }

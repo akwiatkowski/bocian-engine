@@ -8,7 +8,8 @@ import type { District } from './generate'
 import type { Quality } from './quality'
 import { attributes, regrowth, type CrownTile } from './regrowth'
 import { YEAR } from './simulation/models'
-import { treeAge } from './simulation/succession'
+import { canopyLight, type CanopyLight, CLOSURE, DEADWOOD, lifespan, REPLACEMENT, SENESCENCE, SNAG, surveyAge, treeSeed } from './simulation/succession'
+import { Grid } from './land/grid'
 import { cell, type Species, type WorldState } from './simulation/contracts'
 
 export interface Stand {
@@ -21,10 +22,7 @@ export interface Stand {
 
 // Model B: younger crowns have more room to expand. Above the surveyed
 // fork, half the remaining increase is reached after twenty simulated years.
-function development(hours:number) {
-  const years=Math.max(0,hours/YEAR)
-  return years/(years+20)
-}
+const HALF_GROWTH=20
 
 const MARGIN = TILE / Math.SQRT2 // tile centre to corner, metres
 const MAX_RADIUS = 100 // maximum range offered in Graphics
@@ -54,7 +52,7 @@ function plantMaterials() {
   const local=new T.DataTexture(), site=new T.DataTexture()
   site.type=T.HalfFloatType
   const gridScale=uniform(new T.Vector2())
-  const windScale=uniform(0), damage=uniform(0), age=uniform(0)
+  const windScale=uniform(0), damage=uniform(0), years=uniform(0), abandoned=uniform(0)
   const materials=new Map<Layer,T.Material>()
   const color=new T.Color()
   let revision=-1, bare=false, moving=false, colonies=false
@@ -64,7 +62,8 @@ function plantMaterials() {
     windScale.value=blowing ? 1/30 : 0
     if (state.revision===revision) return bare
     revision=state.revision
-    age.value=development(state.hours)
+    years.value=Math.max(0,state.hours/YEAR)
+    abandoned.value=Math.max(0,(state.hours-(state.rewildSince ?? state.hours))/YEAR)
     damage.value=state.memory.damage
     const grid=state.environment
     if (!local.image.data) {
@@ -127,6 +126,23 @@ function plantMaterials() {
     const base=attribute('tint','vec3')
     const blossom=vec3(1,0.63,0.71), straw=vec3(0.69,0.42,0.13)
     const woody=layer==='wood' || layer==='limb'
+    // Mirror forestLife() and the detail culler. Survey stems are permanent
+    // collision landmarks. Replacements rise from their foot; field cohorts
+    // instead use the abandonment clock and their local establishment curve.
+    const curve=attribute('maturity','vec3'), cycle=attribute('cycle','vec4')
+    const recruit=step(0,curve.y)
+    const elapsed=mix(years,abandoned.sub(curve.y.mul(CLOSURE)).max(0),recruit).mul(step(1,cycle.y))
+    const total=elapsed.add(cycle.x), death=cycle.y.max(SENESCENCE)
+    const period=death.add(DEADWOOD), year=total.mod(period)
+    const foliage=death.sub(year).div(SENESCENCE).clamp()
+    const fertility=year.sub(5).div(5).clamp().mul(foliage)
+    const growth=year.min(elapsed)
+    const developed=curve.x.mul(growth.div(growth.add(HALF_GROWTH))).add(1)
+    const light=cycle.z.mul(0.5).add(0.5)
+    const renewal=mix(1,smoothstep(0,REPLACEMENT,year.mul(light)),step(period,total))
+    const remaining=float(1).sub(smoothstep(death.add(SNAG),period,year))
+    const established=smoothstep(curve.y,curve.z,terrain.w).mul(mix(1,light,recruit))
+    const expansion=established.mul(developed).mul(remaining).mul(renewal)
     let size:T.Node|number=1, height:T.Node|number=1, lift:T.Node|number=0
     let tint:T.Node=base, flex:T.Node|number=0
     if (cover) {
@@ -164,19 +180,20 @@ function plantMaterials() {
         flex=positionGeometry.y.max(0).mul(height).mul(layer===Cover.Reed ? 0.46 : 0.19)
       }
     } else if (layer==='bud') {
-      size=max(phase.a,phase.b.mul(2.4)).mul(float(1).sub(dry.mul(0.75)))
+      size=max(phase.a,phase.b.mul(2.4)).mul(float(1).sub(dry.mul(0.75))).mul(fertility)
       tint=mix(base,blossom,phase.b)
     } else if (woody) {
       if (detail) tint=vec3(0.12,0.058,0.031)
+      tint=mix(tint,vec3(0.26,0.22,0.17),float(1).sub(foliage))
     } else {
       const orchard=step(growthKey('fruit',-6)-0.001,plant.w).sub(step(growthKey('pine',-6)-0.001,plant.w))
-      const bloom=phase.b.mul(orchard.mul(0.72).add(0.075))
-      const density=max(phase.r,bloom).mul(float(1).sub(dry.mul(0.24)))
-      if (layer==='broadleaf') size=step(traits.z,density)
+      const bloom=phase.b.mul(orchard.mul(0.72).add(0.075)).mul(fertility)
+      const density=max(phase.r.mul(foliage),bloom).mul(float(1).sub(dry.mul(0.24)))
+      if (layer==='broadleaf') size=step(traits.z,density).mul(step(0.001,density))
       else size=density.sqrt()
       const autumn=mix(base,palette.rgb,phase.g)
       const flowers=mix(autumn,blossom,bloom)
-      const fruit=mix(flowers,vec3(0.75,0.06,0.02),phase.a.mul(orchard).mul(0.11))
+      const fruit=mix(flowers,vec3(0.75,0.06,0.02),phase.a.mul(orchard).mul(0.11).mul(fertility))
       tint=mix(fruit,straw,dry.mul(0.51))
     }
     if (!cover) {
@@ -202,10 +219,8 @@ function plantMaterials() {
     const drop=offset.y.mul(COS-1).sub(along.mul(SIN))
     // Scale around the common fork (the ground for new recruits), not
     // around individual clump centres. Storm rotation uses that same pivot.
-    const curve=attribute('maturity','vec3')
-    const expansion=smoothstep(curve.y,curve.z,terrain.w).mul(curve.x.mul(age).add(1))
     const movement=offset.mul(expansion.sub(1)).add(vec3(shift.x,drop,shift.y).mul(broken).mul(expansion))
-    const pose=cover ? vec3(0,lift,0) : movement
+    const pose=cover ? vec3(0,lift,0) : movement.add(vec3(0,cycle.w.mul(renewal.sub(1)),0))
     const wave=dot(world.xz,wind).mul(0.45).sub(time.mul(1.6))
     const gust=wave.sin().mul(0.52).add(wave.mul(4.7).sin().mul(0.14)).add(0.84)
     const sway=wind.mul(gust).mul(flex).mul(cover ? 1 : expansion)
@@ -215,7 +230,25 @@ function plantMaterials() {
   return {material,update,get colonies(){ return colonies }}
 }
 
-function bindStand({mesh,shape,sites}:Stand,district:District) {
+// Resolve neighbours and sample the ground once per root, not once per
+// branch, bud and cluster across all detail levels.
+function survey(district:District,lightAt:CanopyLight) {
+  const {cols,rows,spacing,heights}=district.ground
+  const ground=new Grid(cols,rows,spacing).sample(heights)
+  const roots=new Float32Array(district.trees.length*5)
+  for (let i=0;i<district.trees.length;i++) {
+    const tree=district.trees[i], p=i*5
+    const seed=treeSeed(tree.x,tree.z), age=surveyAge(tree)
+    roots[p]=age
+    roots[p+1]=lifespan(tree.species,seed,age)
+    roots[p+2]=lightAt(tree.x,tree.z,tree.height ?? 10,tree.radius ?? 2)
+    roots[p+3]=ground(tree.x,tree.z)
+    roots[p+4]=(seed+1)/4294967296
+  }
+  return roots
+}
+
+function bindStand({mesh,shape,sites}:Stand,district:District,roots:Float32Array) {
   mesh.geometry=poses(mesh.geometry)
   bindAxes(mesh)
   const attrs=attributes(mesh.geometry,mesh.count,mesh.instanceColor!)
@@ -228,14 +261,17 @@ function bindStand({mesh,shape,sites}:Stand,district:District) {
     const tree=district.trees[sites[j]]
     const kind=tree?.species ?? (shape==='spruce' ? 'spruce' : 'alder')
     attrs.plant.setXYZW(i,x,y,z,growthKey(kind,tree?.offsetDays ?? 0))
-    const potential=tree ? 0.5*Math.max(0,1-treeAge(tree,0)/80) : 0
-    attrs.maturity.setXYZ(i,potential,-1,0)
     if (tree) {
-      const seed=Math.imul(Math.round(tree.x*100),73856093)^Math.imul(Math.round(tree.z*100),19349663)
-      const chance=((seed>>>0)+1)/4294967296
-      attrs.fork.setXYZW(i,sites[j+1],sites[j+2],sites[j+3],chance)
-      margin=Math.max(margin,2*Math.hypot(x-sites[j+1],y-sites[j+2],z-sites[j+3]))
-    } else attrs.fork.setXYZW(i,x,y,z,1)
+      const root=sites[j]*5, age=roots[root], sun=roots[root+2]
+      const rise=sites[j+2]-roots[root+3]
+      attrs.maturity.setXYZ(i,0.5*Math.max(0,1-age/80)*sun,-1,0)
+      attrs.cycle.setXYZW(i,age,roots[root+1],sun,rise)
+      attrs.fork.setXYZW(i,sites[j+1],sites[j+2],sites[j+3],roots[root+4])
+      margin=Math.max(margin,rise,2*Math.hypot(x-sites[j+1],y-sites[j+2],z-sites[j+3]))
+    } else {
+      attrs.fork.setXYZW(i,x,y,z,1)
+      attrs.maturity.setXYZ(i,0,-1,0)
+    }
   }
   if (!mesh.boundingSphere) mesh.computeBoundingSphere()
   mesh.boundingSphere!.radius+=margin*1.5
@@ -277,9 +313,11 @@ export function vegetation(scene:T.Scene, stands:Stand[], district:District) {
   const {material,update}=plants
   const cover=groundCover(scene,district.tiles,material,growthKey)
   const crowns:CrownTile[]=[]
+  const lightAt=canopyLight(district.trees)
+  const roots=survey(district,lightAt)
   for (const stand of stands) {
     const {mesh,shape,x,z}=stand
-    const {attrs,reach}=bindStand(stand,district)
+    const {attrs,reach}=bindStand(stand,district,roots)
     mesh.material=material(shape==='limb' || shape==='bud' ? shape : 'coarse')
     if (shape!=='limb' && shape!=='bud') crowns.push({shape,x,z,mesh,attrs,reach})
   }
@@ -294,7 +332,7 @@ export function vegetation(scene:T.Scene, stands:Stand[], district:District) {
     grove.visible=plants.colonies
     if (!grove.visible) return
     if (!recruits) {
-      const tiles=regrowth(grove,district,state.environment,material,growthKey)
+      const tiles=regrowth(grove,district,state.environment,lightAt,material,growthKey)
       recruits=crownDetail(grove,tiles,material)
       scene.add(grove)
     }
@@ -315,6 +353,7 @@ function crownDetail(scene:T.Scene|T.Group,crowns:CrownTile[],material:(layer:La
     geo.branches.setAttribute('plant',attrs.plant)
     geo.branches.setAttribute('fork',attrs.fork)
     geo.branches.setAttribute('maturity',attrs.maturity)
+    geo.branches.setAttribute('cycle',attrs.cycle)
     leaves.instanceMatrix.setUsage(T.DynamicDrawUsage)
     wood.instanceMatrix=leaves.instanceMatrix
     const axes=bindAxes(leaves).setUsage(T.DynamicDrawUsage)
@@ -334,12 +373,13 @@ function crownDetail(scene:T.Scene|T.Group,crowns:CrownTile[],material:(layer:La
     const broadleaf=layers[0].leaves
     broadleaf.visible=!bare && broadleaf.count>0
     const damage=state.memory.damage
-    const month=Math.floor((state.hours-(state.rewildSince ?? 0))*12/YEAR)
+    const years=Math.max(0,state.hours/YEAR)
+    const abandoned=Math.max(0,(state.hours-(state.rewildSince ?? state.hours))/YEAR)
+    const month=Math.floor((scene instanceof T.Scene ? years : abandoned)*12)
     if (lastRadius===radius && (!radius || (damage===lastDamage && month===lastMonth && previous.distanceToSquared(eye)<0.25 &&
       rotation.angleTo(camera.quaternion)<TURN && lastZoom===zoom))) return
     lastMonth=month
     lastDamage=damage
-    const age=development(state.hours)
     previous.copy(eye)
     rotation.copy(camera.quaternion)
     lastZoom=zoom
@@ -360,15 +400,26 @@ function crownDetail(scene:T.Scene|T.Group,crowns:CrownTile[],material:(layer:La
         for (let i=0; i<mesh.count; i++) {
           const p=i*16+12
           bounds.center.fromArray(data,p)
-          const {fork,maturity}=source
-          let expansion=1+maturity.getX(i)*age
-          if (maturity.getY(i)>0) {
+          const {fork,maturity,cycle}=source
+          const start=maturity.getY(i), death=cycle.getY(i)
+          const light=0.5+0.5*cycle.getZ(i)
+          let expansion=1, renewal=1
+          if (start>0) {
             const k=cell(state.environment,fork.getX(i),fork.getZ(i))
-            expansion=T.MathUtils.smoothstep(state.environment.succession[k],maturity.getY(i),maturity.getZ(i))
-            if (expansion<0.08) continue
+            expansion=T.MathUtils.smoothstep(state.environment.succession[k],start,maturity.getZ(i))*light
           }
+          if (death) {
+            const elapsed=start>0 ? Math.max(0,abandoned-start*CLOSURE) : years
+            const total=cycle.getX(i)+elapsed, period=death+DEADWOOD, year=total%period
+            const growth=Math.min(year,elapsed)
+            if (total>=period) renewal=T.MathUtils.smoothstep(year*light,0,REPLACEMENT)
+            expansion*=renewal*(1-T.MathUtils.smoothstep(year,death+SNAG,period))*
+              (1+maturity.getX(i)*growth/(growth+HALF_GROWTH))
+          }
+          if (expansion<0.08) continue
           bounds.center.lerp(scale.fromBufferAttribute(fork,i),1-expansion)
           if (damage) bendCentre(bounds.center,fork,i,state)
+          bounds.center.y+=cycle.getW(i)*(renewal-1)
           const distance=bounds.center.distanceToSquared(eye)
           if (distance>radius*radius) continue
           mesh.getMatrixAt(i,matrix)
@@ -379,6 +430,7 @@ function crownDetail(scene:T.Scene|T.Group,crowns:CrownTile[],material:(layer:La
           attrs.plant.copyAt(count,source.plant,i)
           attrs.fork.setXYZW(count,fork.getX(i),fork.getY(i),fork.getZ(i),fork.getW(i))
           attrs.maturity.setXYZ(count,maturity.getX(i),maturity.getY(i),maturity.getZ(i))
+          attrs.cycle.setXYZW(count,cycle.getX(i),death,cycle.getZ(i),cycle.getW(i))
           attrs.tint.copyAt(count,source.tint,i)
           leaves.setMatrixAt(count++,matrix)
           const blend=T.MathUtils.smoothstep(Math.sqrt(distance)/radius,0.65,1)

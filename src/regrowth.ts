@@ -5,7 +5,7 @@ import type { District } from './generate'
 import { bindAxes } from './instanceSpace'
 import { Grid, Zone } from './land/grid'
 import { cell, type Environment, type Species } from './simulation/contracts'
-import { PROTECTED } from './simulation/succession'
+import { type CanopyLight, lifespan, PROTECTED, treeSeed } from './simulation/succession'
 import { random } from './world'
 
 interface PlantAttributes {
@@ -13,6 +13,7 @@ interface PlantAttributes {
   stems:T.InstancedInterleavedBuffer
   fork:T.InterleavedBufferAttribute
   maturity:T.InterleavedBufferAttribute
+  cycle:T.InterleavedBufferAttribute
   tint:T.InstancedBufferAttribute
 }
 
@@ -29,14 +30,17 @@ export interface CrownTile {
 // needs all eight guaranteed vertex buffers, including the instance matrix.
 export function attributes(geometry:T.BufferGeometry, count:number, tint=new T.InstancedBufferAttribute(new Float32Array(count*3),3)) {
   const plant=new T.InstancedBufferAttribute(new Float32Array(count*4),4)
-  const stems=new T.InstancedInterleavedBuffer(new Float32Array(count*7),7)
+  const stems=new T.InstancedInterleavedBuffer(new Float32Array(count*11),11)
   const fork=new T.InterleavedBufferAttribute(stems,4,0)
   const maturity=new T.InterleavedBufferAttribute(stems,3,4)
+  // Survey age, lifespan (zero for shrubs), available light, fork above ground (m).
+  const cycle=new T.InterleavedBufferAttribute(stems,4,7)
   geometry.setAttribute('plant',plant)
   geometry.setAttribute('fork',fork)
   geometry.setAttribute('maturity',maturity)
+  geometry.setAttribute('cycle',cycle)
   geometry.setAttribute('tint',tint)
-  return {plant,stems,fork,maturity,tint}
+  return {plant,stems,fork,maturity,cycle,tint}
 }
 
 // Model B cohorts: (emergence, full size) in local succession units.
@@ -49,12 +53,12 @@ const birch:Cohort={kind:'birch',start:0.125,end:0.48,height:13,width:2.35,bark:
 const oak:Cohort={kind:'oak',start:0.29,end:0.87,height:15,width:3.85,bark:0x604735,leaf:0x577f32}
 const spruce:Cohort={kind:'spruce',start:0.31,end:0.8,height:18,width:3.1,bark:0x614737,leaf:0x39674c}
 interface Recruit {
-  x:number; y:number; z:number; yaw:number; size:number; delay:number; cohort:Cohort
+  x:number; y:number; z:number; yaw:number; size:number; delay:number; cohort:Cohort; light:number
 }
 
 // Once per district, on first abandonment only. No changes to the surveyed
 // trees or collision map. Each tile retains only its mature poses on the GPU.
-export function regrowth(scene:T.Group,district:District,env:Environment,
+export function regrowth(scene:T.Group,district:District,env:Environment,lightAt:CanopyLight,
                          material:(kind:'coarse'|'limb')=>T.Material,growthKey:(kind:Species,offset:number)=>number) {
   const {ground,zones}=district
   const grid=new Grid(ground.cols,ground.rows,ground.spacing)
@@ -89,7 +93,9 @@ export function regrowth(scene:T.Group,district:District,env:Environment,
       const patch=Math.sin(x*0.095+Math.sin(z*0.12))+Math.cos(z*0.084-x*0.069)
       if (roll()<0.13+0.14*patch) continue
       const recruits=cohort===spruce ? needles : broad
-      recruits.push({x,y:height(x,z)-0.07,z,yaw:roll()*Math.PI*2,size:0.74+0.39*roll(),delay:roll()*0.055,cohort})
+      const yaw=roll()*Math.PI*2, size=0.74+0.39*roll()
+      const light=lightAt(x,z,cohort.height*size,cohort.width*size)
+      recruits.push({x,y:height(x,z)-0.07,z,yaw,size,delay:roll()*0.055,cohort,light})
     }
     const x=(i+0.5)*TILE, z=(j+0.5)*TILE
     if (broad.length) stand(x,z,broad,'leaves')
@@ -107,8 +113,9 @@ export function regrowth(scene:T.Group,district:District,env:Environment,
     bindAxes(mesh)
     mesh.receiveShadow=mesh.castShadow=true
     let n=0
-    for (const {x,y,z,yaw,size,delay,cohort} of recruits) {
+    for (const {x,y,z,yaw,size,delay,cohort,light} of recruits) {
       const h=cohort.height*size, r=cohort.width*size, low=cohort===shrub
+      const death=low ? 0 : lifespan(cohort.kind,treeSeed(x,z),0)
       const key=growthKey(cohort.kind,Math.floor(yaw*13/(Math.PI*2))-6)
       const dx=Math.cos(yaw), dz=Math.sin(yaw)
       const spread=cohort===spruce ? 0 : r*0.38
@@ -132,6 +139,7 @@ export function regrowth(scene:T.Group,district:District,env:Environment,
         attrs.plant.setXYZW(n,m[12],m[13],m[14],key)
         attrs.fork.setXYZW(n,x,y,z,1)
         attrs.maturity.setXYZ(n,0,cohort.start+delay,cohort.end+delay)
+        attrs.cycle.setXYZW(n,0,death,light,0)
         tint.setHex(wood ? cohort.bark : cohort.leaf).multiplyScalar((side ? 0.78 : 1.18)*size).toArray(attrs.tint.array,n*3)
       }
     }
