@@ -295,19 +295,21 @@ function growTree(b: Batch, land: Land, x: number, y: number, z: number, species
   const p = i + j * ground.cols
   const rgb = ground.colors[p]
   ground.colors[p] = rgb - ((rgb >>> 2) & 0x3f3f3f)
+  // The foot, bark markings and roots must turn over with the crown.
+  const tree = dead ? undefined : b.tree(x, z, species.kind, height, radius, top, 0)
   b.level = 0
-  b.beam([x, y - 0.2, z], knee, trunk * 1.65, trunk * 1.52, bark)
-  b.beam(knee, top, trunk * 1.21, trunk * 1.16, bark)
+  b.beam([x, y - 0.2, z], knee, trunk * 1.65, trunk * 1.52, bark, tree)
+  b.beam(knee, top, trunk * 1.21, trunk * 1.16, bark, tree)
   b.level = 2
   if (height > 7) {
     for (let n = 0; n < 3; n++) {
       const angle = yaw + n * 2.1 + rand() * 0.6
       const reach = Math.min(1.5, trunk * (2.9 + rand() * 2.3))
       const u = x + Math.cos(angle) * reach, v = z + Math.sin(angle) * reach
-      b.beam([x, y + trunk * (0.8 + rand()), z], [u, land.height(u, v) - 0.08, v], trunk * 0.85, trunk * 0.65, bark)
+      b.beam([x, y + trunk * (0.8 + rand()), z], [u, land.height(u, v) - 0.08, v], trunk * 0.85, trunk * 0.65, bark, tree)
     }
   }
-  if (dead) {
+  if (!tree) {
     b.level = 1
     for (let n = 0; n < 4; n++) {
       const angle = yaw + n * 2.4
@@ -321,12 +323,14 @@ function growTree(b: Batch, land: Land, x: number, y: number, z: number, species
   if (species === BIRCH) {
     for (let n = 1; n <= 3; n++) {
       const t = (n - rand() * 0.5) / 3
-      b.box(x + dx * bend * t, y + fork * 0.64 * t, z + dz * bend * t, trunk * 2.2, 0.085, trunk * 1.63, 0x4c4940, yaw + n)
+      const u = x + dx * bend * t, v = z + dz * bend * t, h = y + fork * 0.64 * t
+      const a = Math.cos(yaw+n)*trunk, c = Math.sin(yaw+n)*trunk
+      b.beam([u-a,h,v-c], [u+a,h,v+c], trunk * 1.63, 0.085, 0x4c4940, tree)
     }
   } else if (species === PINE) {
-    b.beam(knee, [knee[0] - dz * radius * 0.45, knee[1] - 0.34, knee[2] + dx * radius * 0.45], trunk * 0.41, trunk * 0.42, bark)
+    b.beam(knee, [knee[0] - dz * radius * 0.45, knee[1] - 0.34, knee[2] + dx * radius * 0.45], trunk * 0.41, trunk * 0.42, bark, tree)
   }
-  const tree = b.tree(x, z, species.kind, height, radius, top, Math.floor(rand() * 13) - 6)
+  b.trees[tree.id].offsetDays = Math.floor(rand() * 13) - 6
   if (species === SPRUCE) spruce(b, tree, crown, radius, yaw, rand)
   else spreadingCrown(b, tree, species, crown, radius, yaw, trunk, rand)
   return b.trees[tree.id]

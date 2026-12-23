@@ -33,7 +33,7 @@ export function attributes(geometry:T.BufferGeometry, count:number, tint=new T.I
   const stems=new T.InstancedInterleavedBuffer(new Float32Array(count*11),11)
   const fork=new T.InterleavedBufferAttribute(stems,4,0)
   const maturity=new T.InterleavedBufferAttribute(stems,3,4)
-  // Survey age, lifespan (zero for shrubs), available light, fork above ground (m).
+  // Age and lifespan (zero for shrubs), then annual growth UV or field light.
   const cycle=new T.InterleavedBufferAttribute(stems,4,7)
   geometry.setAttribute('plant',plant)
   geometry.setAttribute('fork',fork)

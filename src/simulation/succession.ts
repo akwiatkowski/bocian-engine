@@ -32,7 +32,7 @@ export function siteGrowth(site:TreeSite|FieldSite,state:WorldState,k:number) {
 
 // Model B stand turnover, in years. Illustrative individual lifetimes, not
 // species maxima. The last 10 living years thin the crown. After death the
-// standing skeleton persists for 3 years, then loses branches for 9 more.
+// standing skeleton persists for 3 years, then falls and rots for 9 more.
 const LIFETIME:Partial<Record<Species,number>>={fruit:48,birch:68,alder:75,spruce:96,pine:115,oak:170}
 export const SENESCENCE=10, SNAG=3, DEADWOOD=12, REPLACEMENT=20
 export const CLOSURE=40
@@ -80,35 +80,122 @@ export function treeAge(tree:TreeSite,hours:number):number {
   return forestLife(tree,hours).age
 }
 
-// Model B competition: sum the overlap of taller survey crowns, weighted by
-// overtopping height. Beer-Lambert transmission exp(-optical depth) bounds the
-// light fraction. A fixed neighbourhood keeps growth independent of LOD and
-// seek order. Each 12 m bucket and its eight neighbours cover the light radius.
+// Model B: cache possible crown contacts, not the shade. Each growing
+// season uses last year's heights and live leaf area, so iteration order
+// cannot give the first tree a head start. No light is lost to snags.
+const RADIUS=12, MAX_GAIN=0.28, HALF_GROWTH=20
 export type CanopyLight=(x:number,z:number,height:number,width:number)=>number
-export function canopyLight(trees:TreeSite[]):CanopyLight {
-  const radius=12, buckets=new Map<number,TreeSite[]>()
-  for (const tree of trees) {
-    const key=Math.floor(tree.x/radius)*65536+Math.floor(tree.z/radius)
-    const group=buckets.get(key)
-    if (group) group.push(tree)
-    else buckets.set(key,[tree])
-  }
-  return (x:number,z:number,height:number,width:number)=>{
-    const col=Math.floor(x/radius), row=Math.floor(z/radius)
-    let shade=0
-    for (let i=col-1;i<=col+1;i++) for (let j=row-1;j<=row+1;j++) {
-      const group=buckets.get(i*65536+j)
+export interface Forest {
+  age:Float32Array
+  death:Float32Array
+  scale:Float32Array
+  next:Float32Array
+  light:Float32Array
+  lightAt(x:number,z:number,height:number,width:number,survey?:boolean):number
+  seek(years:number):boolean
+}
+
+export function forestGrowth(trees:TreeSite[]):Forest {
+  const count=trees.length
+  const age=new Float32Array(count), death=new Float32Array(count)
+  const scale=new Float32Array(count), next=new Float32Array(count)
+  const light=new Float32Array(count), rings=new Float32Array(count)
+  const height=new Float32Array(count), radius=new Float32Array(count), foliage=new Float32Array(count)
+  const buckets=new Map<number,number[]>()
+  const contacts:number[]=[], distances:number[]=[]
+  const start=new Uint32Array(count+1)
+  for (let i=0;i<count;i++) {
+    const tree=trees[i]
+    age[i]=surveyAge(tree)
+    death[i]=lifespan(tree.species,treeSeed(tree.x,tree.z),age[i])
+    const col=Math.floor(tree.x/RADIUS), row=Math.floor(tree.z/RADIUS)
+    for (let c=col-1;c<=col+1;c++) for (let r=row-1;r<=row+1;r++) {
+      const group=buckets.get(c*65536+r)
       if (!group) continue
-      for (const neighbour of group) {
-        const rise=(neighbour.height ?? 10)-height
+      for (const j of group) {
+        const other=trees[j]
+        const reach=Math.min(RADIUS,((tree.radius ?? 2)+(other.radius ?? 2))*(1+MAX_GAIN))
+        const squared=(tree.x-other.x)**2+(tree.z-other.z)**2
+        if (squared>=reach*reach) continue
+        contacts.push(j)
+        distances.push(Math.sqrt(squared))
+      }
+    }
+    start[i+1]=contacts.length
+    const key=col*65536+row
+    const group=buckets.get(key)
+    if (group) group.push(i)
+    else buckets.set(key,[i])
+  }
+
+  // Abandoned fields use the survey as a fixed seed-bed; gaps instead
+  // sample the current canopy, including the growing replacement trees.
+  function lightAt(x:number,z:number,h:number,width:number,survey=false) {
+    const col=Math.floor(x/RADIUS), row=Math.floor(z/RADIUS)
+    let shade=0
+    for (let c=col-1;c<=col+1;c++) for (let r=row-1;r<=row+1;r++) {
+      const group=buckets.get(c*65536+r)
+      if (!group) continue
+      for (const i of group) {
+        const tree=trees[i]
+        const rise=(survey ? tree.height ?? 10 : height[i])-h
         if (rise<=0) continue
-        const reach=Math.min(radius,width+(neighbour.radius ?? 2))
-        const squared=(neighbour.x-x)**2+(neighbour.z-z)**2
-        if (squared<reach*reach) shade+=(1-Math.sqrt(squared)/reach)*clamp(rise/5)
+        const reach=Math.min(RADIUS,width+(survey ? tree.radius ?? 2 : radius[i]))
+        const squared=(tree.x-x)**2+(tree.z-z)**2
+        if (squared<reach*reach) shade+=(1-Math.sqrt(squared)/reach)*clamp(rise/5)*(survey ? 1 : foliage[i])
       }
     }
     return Math.exp(-shade)
   }
+
+  let year=-1
+  function seek(years:number) {
+    const target=Math.floor(years)
+    if (target===year) return false
+    if (target<year || year<0) {
+      next.fill(1)
+      rings.fill(0)
+      year=-1
+    }
+    while (year<target) {
+      year++
+      scale.set(next)
+      light.fill(0)
+      for (let i=0;i<count;i++) {
+        const stage=(age[i]+year)%(death[i]+DEADWOOD)
+        const tree=trees[i]
+        height[i]=(tree.height ?? 10)*scale[i]
+        radius[i]=(tree.radius ?? 2)*scale[i]
+        foliage[i]=clamp((death[i]-stage)/SENESCENCE)
+        for (let k=start[i];k<start[i+1];k++) {
+          const j=contacts[k], reach=Math.min(RADIUS,radius[i]+radius[j])
+          if (distances[k]>=reach) continue
+          const overlap=1-distances[k]/reach
+          const rise=(height[j]-height[i])/5
+          if (rise>0) light[i]+=overlap*clamp(rise)*foliage[j]
+          else light[j]+=overlap*clamp(-rise)*foliage[i]
+        }
+      }
+      for (let i=0;i<count;i++) {
+        const period=death[i]+DEADWOOD, total=age[i]+year, stage=total%period
+        light[i]=Math.exp(-light[i])
+        if (stage>=death[i]) {
+          // Keep the final girth for the fallen log until turnover.
+          if (stage===period-1) next[i]=rings[i]=0
+        } else if (total<period) {
+          const gain=MAX_GAIN*clamp(1-age[i]/80)
+          const t=year+HALF_GROWTH
+          next[i]+=gain*HALF_GROWTH/(t*(t+1))*light[i]
+        } else {
+          rings[i]+=0.5+0.5*light[i]
+          const t=clamp(rings[i]/REPLACEMENT)
+          next[i]=t*t*(3-2*t)
+        }
+      }
+    }
+    return true
+  }
+  return {age,death,scale,next,light,lightAt,seek}
 }
 
 export function succession(source:Geography,grid:Environment) {

@@ -108,12 +108,12 @@ function willow(b: Batch, land: Land, x: number, y: number, z: number, dx: numbe
   const knee: Vec = [x + dx * 0.17, y + size * 1.14, z + dz * 0.17]
   b.level = 0
   b.trunk(knee[0], knee[2], 0.43 * size)
-  b.beam([x, y - 0.32, z], knee, size * 0.86, size * 0.77, bark)
-  b.beam(knee, fork, size * 0.69, size * 0.6, bark)
-  b.blob(...knee, size * 0.56, size * 0.66, size * 0.6, 0x604e3c)
-  if (pollard) b.blob(...fork, 0.81 * size, 0.65 * size, 0.81 * size, bark)
   // Pendulous bank trees share the alder's wetland phenology.
   const tree = dead ? undefined : b.tree(x, z, 'alder', size * 7, size * 4.5, fork, Math.floor(rand() * 13) - 6)
+  b.beam([x, y - 0.32, z], knee, size * 0.86, size * 0.77, bark, tree)
+  b.beam(knee, fork, size * 0.69, size * 0.6, bark, tree)
+  b.beam([knee[0],knee[1]-size*0.5,knee[2]], [knee[0],knee[1]+size*0.5,knee[2]], size, size, 0x604e3c, tree)
+  if (pollard) b.beam([fork[0],fork[1]-size*0.5,fork[2]], [fork[0],fork[1]+size*0.5,fork[2]], size*1.35, size*1.35, bark, tree)
   if (tree) {
     b.beam(fork, [fork[0], fork[1] + size * 2.42, fork[2]], size * 0.24, size * 0.24, bark, tree)
     b.blob(fork[0], fork[1] + size * 2.42, fork[2], size * 2.9, size * 2.1, size * 2.64, leaf, 0, 'leaves', tree)
@@ -149,11 +149,11 @@ function willow(b: Batch, land: Land, x: number, y: number, z: number, dx: numbe
     const rootX = x + u * reach * 0.83, rootZ = z + v * reach * 0.83
     const root: Vec = [rootX, land.height(rootX, rootZ) - 0.1, rootZ]
     const arch: Vec = [x + u * size, y + 0.29 * size, z + v * size]
-    b.beam([x, y + 0.72 * size, z], arch, size * 0.24, size * 0.29, bark)
-    b.beam(arch, root, size * 0.15, size * 0.13, 0x69503a)
+    b.beam([x, y + 0.72 * size, z], arch, size * 0.24, size * 0.29, bark, tree)
+    b.beam(arch, root, size * 0.15, size * 0.13, 0x69503a, tree)
     b.level = 2
     const tx = rootX + v * 0.61, tz = rootZ - u * 0.61
-    b.beam(arch, [tx, land.height(tx, tz) - 0.06, tz], 0.084, 0.068, bark)
+    b.beam(arch, [tx, land.height(tx, tz) - 0.06, tz], 0.084, 0.068, bark, tree)
   }
 }
 
