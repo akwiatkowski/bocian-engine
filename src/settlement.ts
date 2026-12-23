@@ -1,4 +1,8 @@
+import { Wall } from './architecture/facade'
 import type { Batch, Vec } from './batch'
+import { Grid } from './land/grid'
+import { busStop, drain, hydrant, transformer, wayside } from './roadside'
+import { clipped, powerLine, powerPath } from './survey'
 import { Zone, type Land } from './terrain'
 import { inside, random, type Point, type Ring, type World } from './world'
 
@@ -55,6 +59,7 @@ export function buildSettlement(world: World, land: Land, b: Batch) {
     b.box(x,y+3.83,z,0.46,0.1,0.46,iron)
   }
   for (const [x,z] of world.lamps) lamp(x,z)
+  buildRoadside(world, land, b)
   for (const road of world.roads) {
     if (!road.name || road.surface !== 'asphalt') continue
     let next = lampSpacing/2, side = 1
@@ -65,7 +70,7 @@ export function buildSettlement(world: World, land: Land, b: Batch) {
       for (; next < len; next += lampSpacing) {
         const offset = (road.width/2+1.25)*side
         const px = x + ux*next - uz*offset, pz = z + uz*next + ux*offset
-        if (!valid(px,pz) || land.zone(px,pz) & (Zone.Water | Zone.Rail | Zone.Forest | Zone.Building)) continue
+        if (!valid(px,pz) || land.zone(px,pz) & (occupied | Zone.Forest)) continue
         lamp(px,pz)
         side *= -1
       }
@@ -134,4 +139,172 @@ export function buildSettlement(world: World, land: Land, b: Batch) {
   }
   b.level = 0
   return { lights, walls }
+}
+
+type Verge = { wall: Wall; length: number; rank: number }
+type Detail = 'wayside_shrine' | 'wayside_cross' | 'fire_hydrant' | 'transformer' | 'bus_stop'
+const lowRise = /^(house|residential|detached|semidetached_house|farm|yes)$/
+const mappedSite = 1, powerCorridor = 2, powerBase = 4
+
+function buildRoadside(world: World, land: Land, b: Batch) {
+  const half = world.sizeMeters / 2
+  const landmarks = world.landmarks ?? []
+  const stops = world.busStops ?? []
+  let houses = 0
+  for (const h of world.buildings) if (lowRise.test(h.kind) && (h.levels ?? 1) <= 2) houses++
+  const village = houses >= 3 && houses >= world.buildings.length * 0.65
+    && houses < world.sizeMeters ** 2 / 1000 && b.style !== 'Nordic'
+    && (world.lat == null || world.lat >= 49 && world.lat <= 55)
+    && (world.lon == null || world.lon >= 14 && world.lon <= 24.2)
+  if (!village && !stops.length && !landmarks.length) return
+
+  // Keep the imported geometry authoritative without modifying the survey or
+  // turning a power-line corridor into a road on the navigation raster.
+  const { cols, rows, spacing } = b.surface
+  const grid = new Grid(cols, rows, spacing)
+  const mapped = new Uint8Array(grid.length)
+  const block = (i: number) => { mapped[i] |= mappedSite }
+  for (const { path } of world.barriers) grid.stroke(path, 1 + spacing / 2, block)
+  for (const line of world.powerLines ?? []) {
+    const path = powerPath(line)
+    grid.stroke(path, 2 + spacing / 2, i => { mapped[i] |= powerBase })
+    grid.stroke(path, 38, i => { mapped[i] |= powerCorridor })
+  }
+  for (const rings of [world.pitches, world.orchards, world.allotments, world.vineyards]) {
+    for (const ring of rings ?? []) grid.fill(ring, block)
+  }
+  for (const points of [world.trees, world.lamps]) {
+    for (const [x, z] of points) grid.stroke([[x - 0.1, z], [x + 0.1, z]], 2 + spacing / 2, block)
+  }
+  for (const { x, z, kind } of landmarks) {
+    if (kind === 'mast' || kind === 'wayside_shrine') grid.stroke([[x - 0.1, z], [x + 0.1, z]], 3 + spacing / 2, block)
+  }
+
+  // Check the whole footprint against the fine terrain raster. This includes
+  // the approaches reserved by buildBuildings, not only the road polygons.
+  function clear(w: Wall, run: number, depth: number, kind: Detail | 'line' | 'drain') {
+    const line = kind === 'line'
+    let excluded = mappedSite
+    if (kind !== 'transformer') excluded |= powerBase
+    if (line) excluded |= powerCorridor
+    const y = land.height(...w.start)
+    const steps = Math.ceil(4 * run), rows = Math.ceil(4 * depth)
+    for (let i = 0; i <= steps; i++) {
+      const u = run * (2 * i / steps - 1)
+      for (let j = 0; j <= rows; j++) {
+        const d = depth * (2 * j / rows - 1)
+        const x = w.start[0] + w.dx * u - w.dz * d, z = w.start[1] + w.dz * u + w.dx * d
+        // The power renderer clips to the cell minus its crossarm. Reject
+        // clipped spans so that the transformer stays attached to its pole.
+        if (Math.max(Math.abs(x), Math.abs(z)) >= half - (line ? 1.25 : 0)) return false
+        const k = Math.round((z + grid.halfDepth) / spacing) * cols + Math.round((x + grid.halfWidth) / spacing)
+        if (mapped[k] & excluded) return false
+        const zone = land.zone(x, z)
+        if (zone & (Zone.Water | Zone.Shore | Zone.Marsh | Zone.Forest | Zone.Rail | Zone.Building)) return false
+        if (zone & Zone.Road && (!line || Math.abs(u) > run - 1)) return false
+        if (Math.abs(land.height(x, z) - y) > (line ? 2 : 0.28)) return false
+      }
+    }
+    return true
+  }
+
+  function place(w: Wall, kind: Detail, shelter = false) {
+    const [x, z] = w.start
+    const radius = kind === 'fire_hydrant' ? 0.48 : kind === 'bus_stop' ? 0.52 : 1.15
+    const run = shelter ? 2.85 : radius, depth = shelter ? 1.42 : radius
+    if (!clear(w, run, depth, kind)) return false
+    const y = land.height(x, z)
+    b.level = 0
+    if (kind === 'bus_stop') busStop(w, y, shelter)
+    else {
+      if (kind === 'fire_hydrant') hydrant(w, y)
+      else if (kind === 'transformer') {
+        w.box(0, y + 4.95, 0, 0.27, 10.1, 0.27, 0x948e80)
+        w.box(0, y + 10, 0, 0.16, 0.18, 2.5, 0x7d8584)
+        transformer(w, y)
+      } else wayside(w, y, kind === 'wayside_shrine')
+      b.trunk(x, z, kind === 'fire_hydrant' || kind === 'transformer' ? 0.22 : 0.67)
+    }
+    land.reserveBuilding(w.point(-run, 0), w.point(run, 0), depth + 0.3)
+    return true
+  }
+
+  // A mapped stop may mark the vehicle position in the carriageway. Keep its
+  // station along the road but put passengers on a free shoulder.
+  const placedStops: Point[] = []
+  function placeMapped(x: number, z: number, kind: Detail, shelter = false) {
+    if (kind === 'bus_stop' && placedStops.some(([u, v]) => (x - u) ** 2 + (z - v) ** 2 < 3 ** 2)) return
+    const { at, distance, angle, width } = nearestRoad(world.roads, x, z)
+    const dx = Math.sin(angle), dz = Math.cos(angle)
+    const side = (z - at[1]) * dx - (x - at[0]) * dz > 0 ? -1 : 1
+    const inRoad = kind === 'bus_stop' && distance < width / 2 + 3
+    for (const sign of inRoad ? [side, -side] : [side]) {
+      const px = inRoad ? at[0] + dz * sign * (width / 2 + 3.2) : x
+      const pz = inRoad ? at[1] - dx * sign * (width / 2 + 3.2) : z
+      const wall = new Wall(b, [px, pz], [px + sign * dx, pz + sign * dz])
+      if (place(wall, kind, shelter) || shelter && place(wall, kind)) {
+        if (kind === 'bus_stop') placedStops.push([x, z])
+        return
+      }
+    }
+  }
+  for (const stop of stops) {
+    if (Array.isArray(stop)) placeMapped(...stop, 'bus_stop', village)
+    else placeMapped(stop.x, stop.z, 'bus_stop', stop.shelter ?? village)
+  }
+  for (const { x, z, kind } of landmarks) {
+    if (kind === 'wayside_cross' || kind === 'fire_hydrant' || kind === 'bus_stop' || kind === 'transformer') {
+      placeMapped(x, z, kind, kind === 'bus_stop' && village)
+    }
+  }
+  if (!village) return
+
+  const church = world.buildings.find(h => h.kind === 'church')
+  const [cx, cz] = church ? center(church.footprint) : [0, 0]
+  const verges: Verge[] = []
+  for (const road of world.roads) {
+    if (road.surface !== 'asphalt' || !/^(tertiary|residential|unclassified)$/.test(road.highway)) continue
+    for (let i = 1; i < road.path.length; i++) {
+      const span = clipped(road.path[i - 1], road.path[i], half)
+      if (!span) continue
+      const length = Math.hypot(span.dx, span.dz)
+      if (length < 9) continue
+      const count = Math.ceil(length / 90)
+      const dx = span.dx / length, dz = span.dz / length
+      for (let n = 0; n < count; n++) for (const side of [-1, 1]) {
+        const offset = (road.width / 2 + 3.2) * side
+        const x = span.x + span.dx * (n + 0.5) / count + dz * offset
+        const z = span.z + span.dz * (n + 0.5) / count - dx * offset
+        const rank = Math.hypot(x - cx, z - cz) + (road.highway === 'tertiary' ? 0 : 55)
+        const wall = new Wall(b, [x, z], [x + dx * side, z + dz * side])
+        verges.push({ wall, length: length / count, rank })
+      }
+    }
+  }
+  verges.sort((a, c) => a.rank - c.rank)
+  const marked = (kind: string) => landmarks.some(p => p.kind === kind)
+  if (b.style !== 'Heritage' && !stops.length && !marked('bus_stop')) verges.some(v => place(v.wall, 'bus_stop', true))
+  if (!marked('wayside_shrine')) verges.some(v => place(v.wall, 'wayside_shrine'))
+  if (!marked('wayside_cross')) verges.some(v => place(v.wall, 'wayside_cross'))
+  const hydrants = landmarks.filter(p => p.kind === 'fire_hydrant')
+  let lines = 0, drains = 0
+  for (const { wall, length } of verges) {
+    const [x, z] = wall.start
+    const run = length / 2 - 3
+    b.level = 0
+    if (b.style !== 'Heritage' && lines < 4 && run >= 13 && clear(wall, run, 1.4, 'line')) {
+      const start = wall.point(-run, 0), end = wall.point(run, 0)
+      const path = [start, end]
+      powerLine(path, land, b, half)
+      grid.stroke(path, 18, i => { mapped[i] |= powerCorridor })
+      if (!lines && !marked('transformer')) transformer(new Wall(b, start, end), land.height(...start))
+      lines++
+    } else if (drains < 4 && run >= 10 && clear(wall, 10, 1.7, 'drain')) {
+      drain(wall, land)
+      land.reserveBuilding(wall.point(-10, 0), wall.point(10, 0), 1.7)
+      drains++
+    } else if (b.style !== 'Heritage' && hydrants.length < 8 && !hydrants.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < 125 ** 2)) {
+      if (place(wall, 'fire_hydrant')) hydrants.push({ x, z, kind: 'fire_hydrant' })
+    }
+  }
 }

@@ -1,6 +1,7 @@
 import { Wall } from './architecture/facade'
 import type { Batch, Vec } from './batch'
 import { Grid, Zone } from './land/grid'
+import { wayside } from './roadside'
 import type { Land } from './terrain'
 import { inside, random, type Point, type Ring, type World } from './world'
 import { beds } from './yards/garden'
@@ -18,6 +19,7 @@ type PowerLine = Ring | { path: Ring; kind?: string; voltage?: number | string |
 // Like forestLeaf, the tag arrays are parallel to the geometry, including nulls.
 export interface SurveyLayers {
   landmarks?: { kind: string; x: number; z: number; height?: number | null }[]
+  busStops?: (Point | { x: number; z: number; shelter?: boolean })[]
   pitches?: Ring[]
   pitchSports?: Tags
   orchards?: Ring[]
@@ -40,10 +42,11 @@ export function buildSurvey(world: World, land: Land, b: Batch) {
   for (const { kind, x, z, height } of world.landmarks ?? []) {
     if (Math.max(Math.abs(x), Math.abs(z)) > half - 1 || land.zone(x, z) & BLOCKED) continue
     const y = land.height(x, z)
-    if (kind === 'wayside_shrine') shrine(b, x, y, z)
+    if (kind === 'wayside_shrine') wayside(new Wall(b, [x, z], [x + 1, z]), y, true)
     else if (kind === 'mast') mast(b, x, y, z, height && height > 2 ? height : 28)
     else continue
     reserveBase(land, b, x, z, 0.6)
+    b.level = 0
   }
   for (const line of world.powerLines ?? []) powerLine(line, land, b, half)
 
@@ -90,17 +93,6 @@ export function buildSurvey(world: World, land: Land, b: Batch) {
 function reserveBase(land: Land, b: Batch, x: number, z: number, radius: number) {
   b.trunk(x, z, radius)
   land.reserveBuilding([x - 0.1, z], [x + 0.1, z], Math.max(0.45, radius))
-}
-
-function shrine(b: Batch, x: number, y: number, z: number) {
-  b.box(x, y + 0.1, z, 1.2, 0.48, 1.2, 0x958b79)
-  b.box(x, y + 1.17, z, 0.78, 1.72, 0.78, 0xf4e5be)
-  b.box(x, y + 1.48, z, 0.49, 0.72, 0.8, 0x374c60)
-  b.box(x, y + 1.48, z, 0.065, 0.53, 0.82, 0xf7ca5e)
-  b.box(x, y + 1.58, z, 0.32, 0.065, 0.82, 0xf7ca5e)
-  for (const side of [-1, 1]) b.box(x + side * 0.28, y + 2.21, z, 0.74, 0.11, 1.17, 0xa4422d, 0, 0, -side * 0.62)
-  b.box(x, y + 2.67, z, 0.06, 0.56, 0.06, 0x493a2b)
-  b.box(x, y + 2.78, z, 0.33, 0.06, 0.06, 0x493a2b)
 }
 
 function mast(b: Batch, x: number, y: number, z: number, height: number) {
@@ -231,7 +223,7 @@ function pitch({ axis, left, right, top, bottom }: Plot, ring: Ring, sport: stri
 
 // Parametric line clipping (Liang-Barsky). Both endpoints can be kilometres
 // outside the cell, so clip before allocating subdivisions or sampling the DEM.
-function clipped([x, z]: Point, [u, v]: Point, half: number) {
+export function clipped([x, z]: Point, [u, v]: Point, half: number) {
   const dx = u - x, dz = v - z
   if ((!dx && !dz) || (!dx && Math.abs(x) > half) || (!dz && Math.abs(z) > half)) return
   let start = 0, end = 1
@@ -248,7 +240,7 @@ function clipped([x, z]: Point, [u, v]: Point, half: number) {
 
 export function powerPath(line: PowerLine) { return Array.isArray(line) ? line : line.path }
 
-function powerLine(line: PowerLine, land: Land, b: Batch, half: number) {
+export function powerLine(line: PowerLine, land: Land, b: Batch, half: number) {
   const path = powerPath(line)
   const transmission = !Array.isArray(line) && (line.kind === 'line' || Number(line.voltage) >= 110000)
   // Illustrative distribution and transmission geometry in metres, not rated clearances.
