@@ -1,10 +1,11 @@
 import * as T from 'three/webgpu'
 import { Cover } from './batch'
 import type { District } from './generate'
-import { clamp, Grid, Zone } from './land/grid'
+import { clamp, Grid, GridTriangle, Zone } from './land/grid'
 import { solarElevation } from './simulation/astronomy'
 import { cell, type WorldState } from './simulation/contracts'
 import { GRASS_COVER } from './simulation/succession'
+import { CellMap } from './spatial'
 import { random } from './world'
 
 const STEP=4, RANGE=24 // metres; one home per square, independent of the camera
@@ -16,16 +17,16 @@ const SIDES=[-1,1]
 // Read actual flower roots after scenery has released the worker tiles. Mirror
 // groundCover's yaw-based growing-day offset, keeping one flower per square.
 function flowerSites(scene:T.Scene) {
-  const sites=new Map<number,{x:number; z:number; offset:number}>()
+  const sites=new CellMap<{x:number; z:number; offset:number}>()
   scene.traverse(mesh=>{
     if (mesh.userData.cover!==Cover.Flower || !(mesh instanceof T.InstancedMesh)) return
     const plants=mesh.geometry.getAttribute('plant'), matrices=mesh.instanceMatrix.array
     for (let i=0;i<mesh.count;i++) {
       const x=plants.getX(i), z=plants.getZ(i)
-      const key=Math.round(x/STEP)*65536+Math.round(z/STEP)
-      if (sites.has(key)) continue
+      const col=Math.round(x/STEP), row=Math.round(z/STEP)
+      if (sites.get(col,row)) continue
       const yaw=Math.atan2(matrices[i*16+8],matrices[i*16+10])
-      sites.set(key,{x,z,offset:Math.floor((yaw<0 ? yaw+TAU : yaw)*13/TAU)})
+      sites.set(col,row,{x,z,offset:Math.floor((yaw<0 ? yaw+TAU : yaw)*13/TAU)})
     }
   })
   return sites
@@ -35,13 +36,7 @@ export function smallFauna(scene:T.Scene,district:District) {
   const {ground,zones,surface,landing,clearance,shore,fields,fieldIds}=district
   const {cols,rows,spacing}=ground
   const grid=new Grid(cols,rows,spacing)
-  // Match the rendered diagonal for both the waterline and frog landings.
-  function sample(field:Float32Array,x:number,z:number) {
-    const col=(x+grid.halfWidth)/spacing, row=(z+grid.halfDepth)/spacing
-    const index=Math.floor(row)*cols+Math.floor(col), a=col%1, b=row%1
-    if (a+b<=1) return field[index]*(1-a-b)+field[index+1]*a+field[index+cols]*b
-    return field[index+cols+1]*(a+b-1)+field[index+1]*(1-b)+field[index+cols]*(1-a)
-  }
+  const home=new GridTriangle(grid), moving=new GridTriangle(grid)
   const flowers=flowerSites(scene), bloom=new Float32Array(13), meadow=new Float32Array(fields.length+1)
   const draw=models(scene)
   const rand=random(981732)
@@ -69,10 +64,10 @@ export function smallFauna(scene:T.Scene,district:District) {
     const east=Math.round((eye.x+RANGE)/STEP), south=Math.round((eye.z+RANGE)/STEP)
     for (let j=south-SIDE+1;j<=south;j++) for (let i=east-SIDE+1;i<=east;i++) {
       const {dx,dz,phase,rate,rank,swarm}=patterns[(i+j*17)&511]
-      const flower=flowers.get(i*65536+j)
+      const flower=flowers.get(i,j)
       const x=flower?.x ?? i*STEP+dx, z=flower?.z ?? j*STEP+dz
       if (Math.abs(x)>grid.halfWidth-2 || Math.abs(z)>grid.halfDepth-2) continue
-      const p=Math.round((z+grid.halfDepth)/spacing)*cols+Math.round((x+grid.halfWidth)/spacing)
+      const p=grid.nearest(x,z)
       if ((zones[p]&BLOCKED) || (eye.x-x)**2+(eye.z-z)**2+(eye.y-surface[p])**2>RANGE**2) continue
       const k=cell(env,x,z)
       if (env.snow[k]>0 || env.ice[k]>0) continue
@@ -83,7 +78,8 @@ export function smallFauna(scene:T.Scene,district:District) {
       const humid=damp*(0.35+0.65*weather.humidity)
       const calm=clamp((10-(local?.wind ?? env.wind[k]))/6)*clamp(1-env.rain[k]/4)
       const flight=summer*light*calm*clamp((temp-12)/9)*(1-env.cloud[k]*0.4)*(1-env.shade[k]*0.5)
-      const depth=-sample(clearance,x,z), distance=sample(shore,x,z)
+      home.at(x,z)
+      const depth=-home.sample(clearance), distance=home.sample(shore)
       const bank=!!(zones[p]&Zone.Marsh) || (Math.abs(distance)<5 && Math.abs(depth)<0.8)
       const t=seconds*rate+phase
       if (depth>0) {
@@ -92,14 +88,14 @@ export function smallFauna(scene:T.Scene,district:District) {
           // Slow at the ends of each patrol, then dart across open water.
           const a=t*1.7, reach=Math.min(1.7,depth*2)
           const u=x+reach*Math.sin(a), v=z+reach*0.36*Math.sin(2*a+phase)
-          if (sample(clearance,u,v)<0) draw.dragonfly(u,sample(surface,u,v)+0.48+0.16*Math.sin(t*3),v,
+          if (moving.at(u,v).sample(clearance)<0) draw.dragonfly(u,moving.sample(surface)+0.48+0.16*Math.sin(t*3),v,
             Math.atan2(Math.cos(a),0.72*Math.cos(2*a+phase)),t)
         }
       } else {
         const nectar=flower ? bloom[flower.offset] : env.succession[k]<GRASS_COVER ? meadow[fieldIds[p]] : 0
         if (rank<flight*nectar*(1-env.drought[k])*(0.75+0.25*humid)) {
           const u=x+0.75*Math.sin(t*1.5), v=z+0.52*Math.sin(2*t+phase)
-          draw.butterfly(u,sample(surface,u,v)+0.79+0.3*Math.sin(t*2.7)+0.06*Math.sin(t*12),v,
+          draw.butterfly(u,moving.at(u,v).sample(surface)+0.79+0.3*Math.sin(t*2.7)+0.06*Math.sin(t*12),v,
             Math.atan2(1.125*Math.cos(t*1.5),1.04*Math.cos(2*t+phase)),t,phase)
         }
         if (bank && depth< -0.08 && rank<humid*clamp((temp-6)/9)*(0.9-light*0.4)) {
@@ -109,14 +105,14 @@ export function smallFauna(scene:T.Scene,district:District) {
           const stride=direction*(2*jump-1)*Math.min(0.37,-depth)
           const u=x+stride*Math.sin(phase), v=z+stride*Math.cos(phase)
           const turn=clamp((cycle%1-0.9)*10)
-          draw.frog(u,sample(ground.heights,u,v)+0.24*arc,v,phase+Math.PI*(Math.floor(cycle)+turn),arc)
+          draw.frog(u,moving.at(u,v).sample(ground.heights)+0.24*arc,v,phase+Math.PI*(Math.floor(cycle)+turn),arc)
         }
         if ((bank || flower || meadow[fieldIds[p]]) && rank<evening*calm*humid*clamp((temp-9)/7)) {
-          draw.fireflies(x,sample(surface,x,z),z,t,phase)
+          draw.fireflies(x,home.sample(surface),z,t,phase)
         }
       }
       if (swarm<summer*calm*humid*clamp((temp-8)/9)*(0.18+0.27*dusk)*(bank ? 1 : 0.4)) {
-        draw.midges(x,sample(surface,x,z),z,t,phase)
+        draw.midges(x,home.sample(surface),z,t,phase)
       }
     }
     draw.upload()

@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import type { District } from './generate'
-import { clamp } from './land/grid'
+import { clamp, Grid, GridTriangle } from './land/grid'
 import { setWaterTime } from './reflection'
 import { cell, type WorldState } from './simulation/contracts'
 import type { Voice } from './wildlife'
@@ -13,16 +13,16 @@ const noise = Float32Array.from({length:4096},random(78439))
 // Fit the same diagonal and water heights as surfaces.inundate. Near an ice
 // edge or bank, require the entire crest to fit on the liquid side of every
 // triangle it touches. A bridge changes landing, not the water underneath it.
-function liquid(district:District, plane:T.Vector3) {
-  const {ground:{cols,rows,spacing},surface,clearance} = district
+function liquid(district:District, grid:Grid, plane:T.Vector3) {
+  const {surface,clearance} = district
+  const {cols,rows,step:spacing} = grid
+  const triangle=new GridTriangle(grid)
   function height(i:number) { return surface[i]-Math.max(0,clearance[i]) }
   return (x:number,z:number,radius:number)=>{
     const u=x/spacing+(cols-1)/2, v=z/spacing+(rows-1)/2, r=radius/spacing
     if (u-r<0 || v-r<0 || u+r>=cols-1 || v+r>=rows-1) return false
-    const col=Math.floor(u), row=Math.floor(v), p=row*cols+col
-    const a=u-col, b=v-row, lower=a+b<=1
-    const origin=lower ? p : p+cols+1, step=lower ? 1 : -1
-    if (clearance[origin]>=0 && clearance[p+1]>=0 && clearance[p+cols]>=0) return false
+    const {origin,east,south,lower,a,b}=triangle.atCell(u,v)
+    if (clearance[origin]>=0 && clearance[east]>=0 && clearance[south]>=0) return false
     for (let j=Math.floor(v-r);j<=v+r;j++) for (let i=Math.floor(u-r);i<=u+r;i++) {
       const k=j*cols+i, left=clearance[k], right=clearance[k+cols+1]
       const east=clearance[k+1], south=clearance[k+cols]
@@ -31,6 +31,7 @@ function liquid(district:District, plane:T.Vector3) {
       if (dx+dz<=1+r*Math.SQRT2 && left+(east-left)*dx+(south-left)*dz+r*Math.hypot(east-left,south-left)>=0) return false
       if (dx+dz>=1-r*Math.SQRT2 && right+(south-right)*(1-dx)+(east-right)*(1-dz)+r*Math.hypot(south-right,east-right)>=0) return false
     }
+    const step=lower ? 1 : -1
     const y=height(origin), dx=(height(origin+step)-y)*step, dz=(height(origin+step*cols)-y)*step
     plane.set(dx/spacing,y+dx*(lower ? a : a-1)+dz*(lower ? b : b-1),dz/spacing)
     return true
@@ -66,7 +67,9 @@ function channels(district:District) {
 }
 
 export function waterMotion(scene:T.Scene,district:District) {
-  const plane=new T.Vector3(), water=liquid(district,plane)
+  const {cols,rows,spacing}=district.ground
+  const grid=new Grid(cols,rows,spacing)
+  const plane=new T.Vector3(), water=liquid(district,grid,plane)
   const matrix=new T.Matrix4(), scale=new T.Vector3()
   const segments=channels(district), nearby:typeof segments=[]
   const pillars=district.decks.flatMap(({pillar})=>{
@@ -121,7 +124,7 @@ export function waterMotion(scene:T.Scene,district:District) {
 
   function impacts(state:WorldState,seconds:number,eye:T.Vector3) {
     if (!state.weather.rain) return
-    const env=state.environment, {cols,rows,spacing}=district.ground
+    const env=state.environment
     // Fixed two-metre squares: moving the eye never drags a splash along.
     for (let j=Math.floor((eye.z-RAIN_RANGE)/2);j<=(eye.z+RAIN_RANGE)/2;j++) {
       for (let i=Math.floor((eye.x-RAIN_RANGE)/2);i<=(eye.x+RAIN_RANGE)/2;i++) {
@@ -132,7 +135,7 @@ export function waterMotion(scene:T.Scene,district:District) {
         const k=cell(env,x,z)
         const intensity=clamp((env.temperature[k]+1)/2)*clamp(Math.sqrt(env.rain[k]/6))
         if (noise[(n+3)&4095]>=intensity) continue
-        const p=Math.round(z/spacing+(rows-1)/2)*cols+Math.round(x/spacing+(cols-1)/2)
+        const p=grid.index(x,z)
         if (district.landing[p]!==2) continue
         const radius=0.045+(phase-cycle)*0.27
         place(rain,x,z,0,radius,radius,eye)

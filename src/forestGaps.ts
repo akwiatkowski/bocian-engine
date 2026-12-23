@@ -3,6 +3,7 @@ import { TILE } from './batch'
 import type { District } from './generate'
 import { clamp, Zone } from './land/grid'
 import { DEADWOOD, type Forest, REPLACEMENT, SNAG, treeSeed } from './simulation/succession'
+import { CellMap } from './spatial'
 import type { Height } from './world'
 
 const ROT_YEARS=DEADWOOD-SNAG
@@ -13,13 +14,13 @@ const ROOTS=5, SEGMENTS=3, SEEDLINGS=3
 // change or a quarter-year tick rebuilds the same four instance buffers.
 export function forestGaps(scene:T.Scene,district:District,forest:Forest,height:Height) {
   const {trees,ground}=district
-  const tiles=new Map<number,number[]>()
+  const tiles=new CellMap<number[]>()
   let densest=0
   for (let i=0;i<trees.length;i++) {
     const {x,z}=trees[i]
-    const key=Math.floor(x/TILE)*65536+Math.floor(z/TILE)
-    let indices=tiles.get(key)
-    if (!indices) tiles.set(key,indices=[])
+    const col=Math.floor(x/TILE), row=Math.floor(z/TILE)
+    let indices=tiles.get(col,row)
+    if (!indices) tiles.set(col,row,indices=[])
     indices.push(i)
     densest=Math.max(densest,indices.length)
   }
@@ -36,7 +37,7 @@ export function forestGaps(scene:T.Scene,district:District,forest:Forest,height:
   const matrix=new T.Matrix4(), scale=new T.Vector3(), up=new T.Vector3(0,1,0)
   const along=new T.Vector3(), turn=new T.Quaternion(), color=new T.Color()
   const bark=new T.Color(0x714937), moss=new T.Color(0x4d612d)
-  let lastTile=Infinity,lastQuarter=-1
+  let lastCol=Infinity,lastRow=Infinity,lastQuarter=-1
 
   function instances(name:string,geometry:T.BufferGeometry,perTree:number) {
     const mesh=new T.InstancedMesh(geometry,material,capacity*perTree)
@@ -134,13 +135,14 @@ export function forestGaps(scene:T.Scene,district:District,forest:Forest,height:
     group.visible=altitude<120
     if (!group.visible) return
     const col=Math.floor(eye.x/TILE), row=Math.floor(eye.z/TILE)
-    const tile=col*65536+row, quarter=Math.floor(years*4)
-    if (tile===lastTile && quarter===lastQuarter) return
-    lastTile=tile
+    const quarter=Math.floor(years*4)
+    if (col===lastCol && row===lastRow && quarter===lastQuarter) return
+    lastCol=col
+    lastRow=row
     lastQuarter=quarter
     for (const mesh of meshes) mesh.count=0
     for (let c=col-1;c<=col+1;c++) for (let r=row-1;r<=row+1;r++) {
-      const indices=tiles.get(c*65536+r)
+      const indices=tiles.get(c,r)
       if (indices) for (const i of indices) gap(i,quarter/4)
     }
     for (const mesh of meshes) {

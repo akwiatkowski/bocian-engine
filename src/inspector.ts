@@ -3,7 +3,7 @@ import type { District } from './generate'
 import { provenanceLabel } from './provenance'
 import { drawProvenance } from './provenanceView'
 import { viewshed } from './viewshed'
-import { Zone } from './land/grid'
+import { Grid, Zone } from './land/grid'
 import type { Navigation } from './navigation'
 import { historyView, measurement, scalarLabels } from './historyView'
 import { cell, type Environment, type TreeSite, type Weather, type WorldState } from './simulation/contracts'
@@ -69,13 +69,6 @@ export function readings(selector:string) {
       if (row.textContent!==values[label]) row.textContent = values[label]
     }
   }
-}
-
-function groundCell({ground}:District,x:number,z:number) {
-  const {cols,rows,spacing} = ground
-  const col = T.MathUtils.clamp(Math.round(x/spacing+(cols-1)/2),0,cols-1)
-  const row = T.MathUtils.clamp(Math.round(z/spacing+(rows-1)/2),0,rows-1)
-  return row*cols+col
 }
 
 function zoneName(flags:number) {
@@ -180,6 +173,8 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement,eng
   const palettes = new Map<Scalar,Uint8ClampedArray>()
   const width = map.width
   const {size,trees,fields,zones,fieldIds} = district
+  const {cols,rows,spacing} = district.ground
+  const terrain = new Grid(cols,rows,spacing)
   let span = size, west = -size/2, north = -size/2
   let image:ImageData
   let camera:T.Camera
@@ -305,7 +300,7 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement,eng
       const south = north+(v+0.5)*metres
       for (let u=0;u<width;u++,p+=4) {
         const east = west+(u+0.5)*metres
-        const i = groundCell(district,east,south)
+        const i = terrain.nearest(east,south)
         const flags = zones[i]
         const road = flags & (Zone.Road|Zone.Rail)
         pixels[p+3] = 255
@@ -359,7 +354,7 @@ export function inspector(nav:Navigation,district:District,panel:HTMLElement,eng
   function sample(state:WorldState) {
     marker.style.left = `${100*(x-west)/span}%`
     marker.style.top = `${100*(z-north)/span}%`
-    const i = groundCell(district,x,z)
+    const i = terrain.nearest(x,z)
     const grid = state.environment
     const local = cell(grid,x,z)
     const field = fieldIds[i]

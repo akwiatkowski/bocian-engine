@@ -20,6 +20,20 @@ export class Grid {
     this.length = cols * rows
   }
 
+  // Vertex masks use nearest neighbours. Outside the survey, overlays extend
+  // the border but placement must reject the site instead of wrapping a row.
+  nearest(x: number, z: number) {
+    const col = Math.round((x + this.halfWidth) / this.step)
+    const row = Math.round((z + this.halfDepth) / this.step)
+    return Math.max(0, Math.min(this.rows - 1, row)) * this.cols + Math.max(0, Math.min(this.cols - 1, col))
+  }
+
+  index(x: number, z: number) {
+    if (Math.abs(x) > this.halfWidth || Math.abs(z) > this.halfDepth) return -1
+    return this.nearest(x, z)
+  }
+
+  // Bilinear for continuous survey fields, not the rendered mesh.
   sample(field: Float32Array): Height {
     const { cols, rows, step, halfWidth, halfDepth } = this
     return (x, z) => {
@@ -85,5 +99,45 @@ export class Grid {
         }
       }
     }
+  }
+}
+
+// Reuse one cursor across layers at the same point. PlaneGeometry joins the
+// east and south corners; at the last vertex stay in the last complete quad.
+export class GridTriangle {
+  origin = 0
+  east = 0
+  south = 0
+  lower = true
+  a = 0
+  b = 0
+
+  constructor(private readonly grid: Grid) {}
+
+  at(x: number, z: number) {
+    const { halfWidth, halfDepth, step } = this.grid
+    return this.atCell((x + halfWidth) / step, (z + halfDepth) / step)
+  }
+
+  atCell(u: number, v: number) {
+    const { cols, rows } = this.grid
+    u = Math.max(0, Math.min(cols - 1, u))
+    v = Math.max(0, Math.min(rows - 1, v))
+    const col = Math.min(cols - 2, Math.floor(u))
+    const row = Math.min(rows - 2, Math.floor(v))
+    const i = row * cols + col
+    this.a = u - col
+    this.b = v - row
+    this.lower = this.a + this.b <= 1
+    this.origin = this.lower ? i : i + cols + 1
+    this.east = i + 1
+    this.south = i + cols
+    return this
+  }
+
+  sample(field: Float32Array) {
+    const { origin, east, south, a, b } = this
+    if (this.lower) return field[origin] * (1 - a - b) + field[east] * a + field[south] * b
+    return field[origin] * (a + b - 1) + field[east] * (1 - b) + field[south] * (1 - a)
   }
 }

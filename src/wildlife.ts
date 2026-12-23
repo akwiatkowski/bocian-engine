@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import { SpatialIndex } from './spatial'
 import type { District } from './generate'
-import { clamp, Grid, Zone } from './land/grid'
+import { clamp, Grid, GridTriangle, Zone } from './land/grid'
 import type { WorldState } from './simulation/contracts'
 import { astronomy } from './simulation/astronomy'
 import { random } from './world'
@@ -70,19 +70,17 @@ function habitat(district:District):Habitat {
   }
   const edge = Math.min(district.size/2,grid.halfWidth,grid.halfDepth)-1
   function obstacle(x:number,z:number) {
-    return obstacles[Math.round((z+fine.halfDepth)/fine.step)*fine.cols+Math.round((x+fine.halfWidth)/fine.step)]
+    return obstacles[fine.index(x,z)]
   }
   function flags(x:number,z:number) {
     if (Math.abs(x)>edge || Math.abs(z)>edge) return 0
-    return zones[Math.round((z+grid.halfDepth)/spacing)*cols+Math.round((x+grid.halfWidth)/spacing)]
+    return zones[grid.nearest(x,z)]
   }
   // Use the rendered triangles, including changing snow, floodwater and actual
   // open channels in the ice. Negative clearance means liquid, even in winter.
+  const triangle = new GridTriangle(grid)
   function sample(field:Float32Array,x:number,z:number) {
-    const u=(x+grid.halfWidth)/spacing, v=(z+grid.halfDepth)/spacing
-    const i=Math.floor(v)*cols+Math.floor(u), a=u%1, b=v%1
-    if (a+b<=1) return field[i]*(1-a-b)+field[i+1]*a+field[i+cols]*b
-    return field[i+cols+1]*(a+b-1)+field[i+1]*(1-b)+field[i+cols]*(1-a)
+    return triangle.at(x,z).sample(field)
   }
   function clear(kind:Kind,x:number,z:number,survey=false) {
     if (Math.abs(x)>edge || Math.abs(z)>edge || obstacle(x,z)) return false

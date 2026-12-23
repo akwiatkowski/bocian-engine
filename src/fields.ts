@@ -145,13 +145,6 @@ export function agriculture(scene:T.Scene,district:District) {
     return {changed,resow}
   }
 
-  function groundIndex(x:number,z:number) {
-    if (Math.abs(x)>grid.halfWidth || Math.abs(z)>grid.halfDepth) return -1
-    const col=Math.round((x+grid.halfWidth)/grid.step)
-    const row=Math.round((z+grid.halfDepth)/grid.step)
-    return row*grid.cols+col
-  }
-
   // Cache only the neighbourhood. Moving the window neither relocates individual
   // plants nor changes their vigour. The coarse mask excludes roads and water;
   // the exact polygon test clips oblique edges and indents between grid samples.
@@ -164,7 +157,7 @@ export function agriculture(scene:T.Scene,district:District) {
     const cx=Math.round(eye.x/PITCH), cz=Math.round(eye.z/PITCH)
     for (let j=cz-HALF;j<=cz+HALF;j++) for (let i=cx-HALF;i<=cx+HALF;i++) {
       let x=i*PITCH, z=j*PITCH
-      const p=groundIndex(x,z)
+      const p=grid.index(x,z)
       if (p<0) continue
       let id=fieldIds[p]
       const seed=Math.imul(i,73856093)^Math.imul(j,19349663)
@@ -175,7 +168,7 @@ export function agriculture(scene:T.Scene,district:District) {
         id=0
         x+=jitter*PITCH
         z+=((seed&255)/255-0.5)*PITCH
-        const root=groundIndex(x,z)
+        const root=grid.index(x,z)
         if (root<0 || district.zones[root]&PROTECTED) continue
       } else {
         if (!id) continue
@@ -187,7 +180,7 @@ export function agriculture(scene:T.Scene,district:District) {
         const offset=(shift-Math.round(shift)+jitter*(crop==='meadow' ? 0.9 : 0.16))*PITCH
         if (alongX) z+=offset
         else x+=offset
-        if (fieldIds[groundIndex(x,z)]!==id || !inside(x,z,ring)) continue
+        if (fieldIds[grid.index(x,z)]!==id || !inside(x,z,ring)) continue
       }
       const y=height(x,z)
       const distance=Math.hypot(eye.x-x,eye.y-y,eye.z-z)

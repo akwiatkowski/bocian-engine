@@ -70,9 +70,8 @@ export function beavers(scene:T.Scene,district:District) {
       const cz=(Math.floor(k/env.cols)-(env.rows-1)/2)*env.spacing
       for (let i=0;i<12;i++) {
         const x=cx+(rand()-0.5)*env.spacing, z=cz+(rand()-0.5)*env.spacing
-        if (Math.abs(x)>grid.halfWidth || Math.abs(z)>grid.halfDepth) continue
-        const p=Math.round((z+grid.halfDepth)/spacing)*cols+Math.round((x+grid.halfWidth)/spacing)
-        if (shore[p]<0 || zones[p]&(Zone.Road|Zone.Rail|Zone.Building)) continue
+        const p=grid.index(x,z)
+        if (p<0 || shore[p]<0 || zones[p]&(Zone.Road|Zone.Rail|Zone.Building)) continue
         const y=bed(x,z), depth=dam.level+DAM_HEAD-y
         if (depth<0.03 || depth>0.85) continue
         frame.makeRotationY(rand()*Math.PI).setPosition(x,y,z)
