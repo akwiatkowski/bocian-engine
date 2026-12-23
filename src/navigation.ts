@@ -174,6 +174,55 @@ export class Navigation {
     return false
   }
 
+  private usePortal() {
+    const level=this.underground
+    if (this.mode!=='walk' || !level.action) return
+    if (!level.active) {
+      this.yaw=level.enter(this.pose())
+      this.tilt=0.07
+      return
+    }
+    this.surface(true)
+    this.doors.update(0,this.target,this.yaw)
+    level.locate(this.doors.indoors)
+  }
+
+  private surface(through:boolean) {
+    const level=this.underground, pose=level.surface!
+    const exit=through && level.otherEnd
+    level.reset()
+    this.yaw=pose.yaw
+    this.tilt=pose.tilt
+    this.moved=pose.moved
+    if (exit) {
+      // The mouth can be in open water. Walk back along the bore to the
+      // dry shoulder or bridge above it, never beyond the crossing centre.
+      const point={x:0,y:0,z:0}, rotation=this.walker.rotation()
+      for (let d=0;d<Math.min(exit.length/2,3.2);d+=0.2) {
+        point.x=exit.x-Math.sin(exit.yaw)*d
+        point.z=exit.z-Math.cos(exit.yaw)*d
+        const y=this.elevation(point.x,point.z,true)
+        this.obstacles.focus(point.x,point.z)
+        if (y===-Infinity || this.physics.intersectionWithShape(point,rotation,this.walker.shape,undefined,undefined,this.walker)) continue
+        this.walker.setTranslation(point)
+        this.target.set(point.x,y,point.z)
+        this.yaw=exit.yaw+Math.PI
+        this.moved=true
+        return
+      }
+    }
+    // Keep an open ground-floor room intact: ordinary aerial landings
+    // exclude building cells and would forcibly eject the resident.
+    const y=this.elevation(pose.x,pose.z,true)
+    if (y===-Infinity) this.land(pose.x,pose.z)
+    else this.target.set(pose.x,y,pose.z)
+  }
+
+  private suspendLevel() {
+    if (!this.underground.active) return
+    this.previewLook={yaw:this.yaw,tilt:this.tilt}
+    this.underground.suspend()
+  }
   pose():Pose {
     // Serialized poses remain portable across maps/styles without this level.
     if (this.underground.surface) return {...this.underground.surface}
