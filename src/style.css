@@ -39,6 +39,16 @@ a { color: inherit; }
 output { position: absolute; top: 100px; left: 30px; padding: 6px 10px; font: 12px monospace; border-radius: 8px; }
 dialog { width: min(390px,94vw); border-radius: 24px; padding: 28px; }
 dialog::backdrop { background: #08140d55; }
+#graphics { width: min(405px, 96vw); margin: auto 24px auto auto; padding: 24px; color-scheme: dark; }
+#graphics::backdrop { background: #08140d14; }
+#graphics fieldset { border: 0; border-top: 1px solid #fff3; margin: 0 0 20px; padding: 7px 0 0; }
+#graphics legend { color: #ffcd78; padding: 0 10px 0 0; font-size: 11px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; }
+#graphics label, #graphics > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 42px; margin: 0; }
+#graphics input { width: 18px; height: 18px; cursor: pointer; accent-color: #ffcd78; }
+#graphics select { background: #112421; color: inherit; border: 1px solid #fff4; border-radius: 9px; font: inherit; font-size: 13px; padding: 7px; cursor: pointer; }
+#graphics select:focus-visible, #graphics input:focus-visible { outline: 2px solid #ffcd78; }
+#graphics #done { background: #fff9e9; color: #173531; padding: 0 26px; }
+@media (max-width: 470px) { #graphics { margin: auto; padding: 19px; } }
 h2 { font-size: 24px; margin-bottom: 24px; }
 form { position: absolute; right: 12px; top: 15px; }
 form button { font-size: 23px; }

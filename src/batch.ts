@@ -5,7 +5,8 @@ export type Vec = [number, number, number]
 // One small block per culling unit. Far scenery doesn't need individual draw calls per tree.
 export const TILE = 48
 export type Level = 0 | 1 | 2 | 3 | 4
-export type Shape = 'box' | 'blob' | 'cone' | 'window' | 'lamp' | 'pool' | 'face' | 'water' | 'pavement'
+export type Canopy = 'leaves' | 'needles' | 'spruce'
+export type Shape = 'box' | 'blob' | 'cone' | 'window' | 'lamp' | 'pool' | 'face' | 'water' | 'pavement' | Canopy
 export interface Tile {
   x: number
   z: number
@@ -93,14 +94,14 @@ export class Batch {
     this.instance('box', (a[0]+b[0])/2, (a[1]+b[1])/2, (a[2]+b[2])/2, width, depth, length, color)
   }
 
-  blob(x: number, y: number, z: number, rx: number, ry: number, rz: number, color: number, yaw = 0) {
+  blob(x: number, y: number, z: number, rx: number, ry: number, rz: number, color: number, yaw = 0, shape: 'blob'|'leaves'|'needles' = 'blob') {
     matrix.makeRotationY(yaw)
-    this.instance('blob', x, y, z, rx, ry, rz, color)
+    this.instance(shape, x, y, z, rx, ry, rz, color)
   }
 
-  cone(x: number, y: number, z: number, radius: number, height: number, color: number, yaw = 0) {
+  cone(x: number, y: number, z: number, radius: number, height: number, color: number, yaw = 0, shape: 'cone'|'spruce' = 'cone') {
     matrix.makeRotationY(yaw)
-    this.instance('cone', x, y, z, radius, height, radius, color)
+    this.instance(shape, x, y, z, radius, height, radius, color)
   }
 
   window(x: number, y: number, z: number, w: number, h: number, d: number, color: number, yaw = 0) {

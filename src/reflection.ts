@@ -19,9 +19,9 @@ export function reflection(scene: T.Scene, water: T.Mesh[]) {
     mesh.geometry.computeBoundingSphere()
     return {mesh, original:mesh.material, sphere:mesh.geometry.boundingSphere!}
   })
-  return (eye:T.Vector3) => {
+  return (eye:T.Vector3, enabled:boolean) => {
     let distance = 155, plane = 0 // metres: don't reflect across a distant valley
-    for (const {sphere} of reaches) {
+    if (enabled) for (const {sphere} of reaches) {
       const d = sphere.distanceToPoint(eye)
       if (d<distance && eye.y>sphere.center.y) {
         distance = d

@@ -8,6 +8,7 @@ import { atmosphere, lens } from './air'
 import { options } from './options'
 import { panorama } from './panorama'
 import { life } from './life'
+import { graphics } from './quality'
 
 const canvas = document.querySelector('canvas')!
 const main = document.querySelector('main')!
@@ -27,13 +28,17 @@ weather.setAttribute('aria-pressed',String(settings.wet))
 let nav: Navigation
 let time = 0
 let dirty = true
+const {quality,dialog:graphicsDialog} = graphics(()=>{
+  if (renderer.getPixelRatio()!==quality.resolution) resize()
+  dirty=true
+})
 function select(buttons: ArrayLike<Element>, selected: number) {
   for (let i=0; i<buttons.length; i++) buttons[i].setAttribute('aria-pressed',String(i===selected))
   dirty = true
 }
 
 function resize() {
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.5)) // cap retina fill rate; MSAA handles fine trim
+  renderer.setPixelRatio(quality.resolution)
   renderer.setSize(innerWidth,innerHeight,false)
   nav.resize(innerWidth/innerHeight)
   dirty = true
@@ -93,8 +98,12 @@ function show(district: District) {
   document.querySelector<HTMLElement>('#out')!.onclick = () => nav.zoom(1/0.75)
   document.querySelector<HTMLElement>('#help')!.onclick = () => help.showModal()
   window.addEventListener('keydown', e => {
-    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || help.open || e.target instanceof HTMLSelectElement) return
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || help.open || graphicsDialog.open || e.target instanceof HTMLSelectElement) return
     switch (e.code) {
+      case 'KeyG':
+        if (document.pointerLockElement) document.exitPointerLock()
+        graphicsDialog.showModal()
+        break
       case 'KeyR': weather.click(); break
       case 'KeyO': modes[0].click(); break
       case 'KeyI': modes[1].click(); break
@@ -112,7 +121,7 @@ function show(district: District) {
   let first = true
   let lastFrame = 0, night = 0
   function frame(now: number) {
-    const camera = nav.update(help.open ? 0 : Math.min((now-previous)/1000,0.06))
+    const camera = nav.update(help.open || graphicsDialog.open ? 0 : Math.min((now-previous)/1000,0.06))
     previous = now
     const range = nav.mode === 'walk' ? 0 : nav.distance
     const anchor = nav.target
@@ -127,19 +136,21 @@ function show(district: District) {
         fog.density = plan ? 0.00032 : (time===2 ? 0.0045 : 0.0028)*Math.min(1,150/Math.max(1,range))
         if (settings.wet) fog.density *= 1.5
         air(camera.position,anchor,time,settings.wet)
-        detail(plan ? anchor : camera.position,plan ? range*0.55 : camera.position.y-anchor.y,night,settings.wet)
+        detail(plan ? anchor : camera.position,plan ? range*0.55 : camera.position.y-anchor.y,night,settings.wet,quality)
         oldPosition.copy(camera.position)
         oldRotation.copy(camera.quaternion)
         oldRange = range
         dirty = false
       }
       animate(now/1000,night,settings.wet)
-      let post = lenses.get(camera)
-      if (!post) {
-        post = lens(renderer,scene,camera)
-        lenses.set(camera,post)
-      }
-      post.render()
+      if (quality.effects) {
+        let post = lenses.get(camera)
+        if (!post) {
+          post = lens(renderer,scene,camera)
+          lenses.set(camera,post)
+        }
+        post.render()
+      } else renderer.render(scene,camera)
       if (first) {
         first = false
         // WebGPU initialises shadow resources during the first pass.
@@ -163,7 +174,7 @@ function show(district: District) {
 
 // Reloading the demo releases the old world's GPU resources, event handlers and
 // physics heap together. Local files never leave this browser, even on refresh.
-const filePicker = document.querySelector('input')!
+const filePicker = help.querySelector('input')!
 filePicker.onchange = async () => {
   const file = filePicker.files?.[0]
   if (!file) return

@@ -4,6 +4,8 @@ import { TILE, type Ground, type Shape, type Tile } from './batch'
 import type { District } from './generate'
 import { horizon } from './horizon'
 import { reflection } from './reflection'
+import { foliage, type Stand } from './foliage'
+import type { Quality } from './quality'
 
 // One upload per RGB value, including the sRGB -> linear colour conversion.
 const colors = new Map<number,T.Color>()
@@ -79,8 +81,9 @@ export function scenery(scene: T.Scene, district: District) {
   const fade = new Float32Array(pool.attributes.position.count*3)
   fade.set([1,1,1]) // interpolate from the lamp at the centre to zero at the rim
   pool.setAttribute('color',new T.BufferAttribute(fade,3))
-  const primitives = { box, window:box, lamp:box, pool, blob:new T.IcosahedronGeometry(), cone:new T.ConeGeometry(1,1,6).toNonIndexed() }
-  primitives.cone.computeVertexNormals()
+  const blob=new T.IcosahedronGeometry(), cone=new T.ConeGeometry(1,1,6).toNonIndexed()
+  cone.computeVertexNormals()
+  const primitives = { box, window:box, lamp:box, pool, blob, cone, leaves:blob, needles:blob, spruce:cone }
   const lamp = new T.MeshLambertMaterial({emissive:0xffae51,emissiveIntensity:0})
   const pane = new T.MeshStandardNodeMaterial({roughness:0.38})
   const twilight = uniform(0)
@@ -95,7 +98,9 @@ export function scenery(scene: T.Scene, district: District) {
   const surface = new T.MeshLambertMaterial({side:T.DoubleSide, vertexColors:true})
   const lake = new T.MeshPhongMaterial({side:T.DoubleSide, vertexColors:true,shininess:54,specular:0x82b7c8})
   const pavement = new T.MeshPhongMaterial({side:T.DoubleSide,vertexColors:true,shininess:27})
-  const materials = { box:matte, cone:matte, blob:matte, face:surface, water:lake, pavement, window:pane, lamp, pool:spill }
+  const materials = {box:matte, cone:matte, blob:matte, face:surface, water:lake, pavement, window:pane,
+    lamp, pool:spill, leaves:matte, needles:matte, spruce:matte}
+  const stands: Stand[] = []
   const water: T.Mesh[] = []
   const tiles = district.tiles.map(({x,z,level,parts}: Tile) => {
     const group = new T.Group()
@@ -106,20 +111,25 @@ export function scenery(scene: T.Scene, district: District) {
       mesh.castShadow = shape !== 'water' && shape !== 'pool' && shape !== 'window'
       mesh.receiveShadow = shape !== 'pool'
       if (shape === 'water') water.push(mesh)
+      if (mesh instanceof T.InstancedMesh && (shape==='leaves' || shape==='needles' || shape==='spruce')) {
+        stands.push({shape,x,z,mesh})
+      }
       group.add(mesh)
     }
     scene.add(group)
     return {x,z,level,group}
   })
   const reflect = reflection(scene,water)
+  const canopy = foliage(scene,stands)
   district.tiles.length = 0
   colors.clear()
   // Include half a tile's diagonal in the LOD budget to preserve nearby detail
   // when the eye crosses a tile border. Layers are authored as additions, not duplicates.
   const margin = TILE / Math.SQRT2
   const near = 55 + margin, middle = 145 + margin
-  return (eye: T.Vector3, altitude: number, night: number, wet:boolean) => {
-    reflect(eye)
+  return (eye: T.Vector3, altitude: number, night: number, wet:boolean, quality:Quality) => {
+    reflect(eye,quality.reflections)
+    canopy(eye,altitude>quality.foliage+20 ? 0 : quality.foliage,quality.wind)
     // Smooth wet asphalt catches the sun and the specular streak under each lamp.
     pavement.color.setHex(wet ? 0x919ba4 : 0xffffff)
     pavement.specular.setHex(wet ? 0xacbdcf : 0x101010)

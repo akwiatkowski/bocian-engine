@@ -32,6 +32,7 @@
     <aside id="tools" class="panel">
       <button id="in" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
       <button id="out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button id="settings" title="Graphics · G" aria-label="Graphics settings"><svg viewBox="0 0 24 24"><path d="M3 6h7m4 0h7M3 12h12m4 0h2M3 18h3m4 0h11"/><circle cx="12" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></button>
       <button id="help" title="Controls · ?" aria-label="Controls">?</button>
     </aside>
     <output id="stats" hidden></output>
@@ -40,6 +41,35 @@
   <dialog><form method="dialog"><button aria-label="Close">×</button></form><h2>Explore the landscape</h2>
     <dl><dt>Move / run</dt><dd>W A S D · Shift</dd><dt>Look around</dt><dd>Drag · Q / E</dd><dt>Pan overhead</dt><dd>Right drag</dd><dt>Zoom</dt><dd>Scroll</dd><dt>Orbit / Iso / Walk</dt><dd>O / I / F</dd><dt>Lock mouse on foot</dt><dd>Double click</dd><dt>Release mouse</dt><dd>Esc</dd><dt>Day / Dusk / Night</dt><dd>1 / 2 / 3</dd><dt>Frame rate</dt><dd>P</dd><dt>Hide controls</dt><dd>H</dd></dl>
     <label>Open another render3d scene<input type="file" accept=".json,.gz"></label>
+  </dialog>
+  <dialog id="graphics" aria-labelledby="gfx-title">
+    <form method="dialog"><button aria-label="Close settings">×</button></form>
+    <h2 id="gfx-title">Graphics</h2>
+    <fieldset>
+      <legend>Nearby trees</legend>
+      <label>Leaves &amp; branches
+        <select id="foliage">
+          <option value="0">Simple crowns</option>
+          <option value="14">Near · 14 m</option>
+          <option value="24">Balanced · 24 m</option>
+          <option value="36">Far · 36 m</option>
+        </select>
+      </label>
+      <label>Wind in foliage<input type="checkbox" id="wind"></label>
+    </fieldset>
+    <fieldset>
+      <legend>Rendering</legend>
+      <label>Resolution
+        <select id="resolution">
+          <option value="0.75">75%</option>
+          <option value="1">100%</option>
+          <option value="1.5">150%</option>
+        </select>
+      </label>
+      <label>Water reflections<input type="checkbox" id="reflections"></label>
+      <label>Contact shadows &amp; glow<input type="checkbox" id="effects"></label>
+    </fieldset>
+    <div><button id="defaults">Restore defaults</button><button id="done">Done</button></div>
   </dialog>
   <script type="module" src="./src/main.ts"></script>
 </body>

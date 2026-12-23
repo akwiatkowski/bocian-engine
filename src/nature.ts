@@ -295,9 +295,9 @@ function spruce(b: Batch, top: Vec, crown: number, radius: number, yaw: number, 
   const snow = b.season === 'winter'
   const toy = b.style === 'Diorama'
   b.level = 0
-  b.cone(x, y + crown * 0.22, z, radius * 0.94, crown * 0.59, shade, yaw)
-  b.cone(x, y + crown * 0.47, z, radius * 0.76, crown * 0.55, leaf, yaw + 0.7)
-  b.cone(x, y + crown * 0.64, z, radius * 0.46, crown * 0.44, snow ? SNOW : sun, yaw)
+  b.cone(x, y + crown * 0.22, z, radius * 0.94, crown * 0.59, shade, yaw, 'spruce')
+  b.cone(x, y + crown * 0.47, z, radius * 0.76, crown * 0.55, leaf, yaw + 0.7, 'spruce')
+  b.cone(x, y + crown * 0.64, z, radius * 0.46, crown * 0.44, snow ? SNOW : sun, yaw, 'spruce')
   if (snow) b.cone(x, y + crown * 0.52, z, radius * 0.72, crown * 0.47, 0xcbdde7, yaw + 0.7)
   // A spiral of drooping fans interrupts the straight cone skirts.
   for (let i = 0; i < (toy ? 2 : 5); i++) {
@@ -307,7 +307,7 @@ function spruce(b: Batch, top: Vec, crown: number, radius: number, yaw: number, 
     const u = x + Math.cos(angle) * reach, v = z + Math.sin(angle) * reach
     const h = y + crown * (i * 0.08 - 0.09 + rand() * 0.07)
     b.level = i < 2 ? 0 : 1
-    b.blob(u, h, v, size * 0.63, size * 0.31, size * 0.44, i < 2 ? shade : leaf, -angle)
+    b.blob(u, h, v, size * 0.63, size * 0.31, size * 0.44, i < 2 ? shade : leaf, -angle, 'needles')
     if (snow) b.blob(u, h + size * 0.2, v, size * 0.59, size * 0.23, size * 0.4, SNOW, -angle)
     if (i < 2) {
       b.level = 1
@@ -319,6 +319,7 @@ function spruce(b: Batch, top: Vec, crown: number, radius: number, yaw: number, 
 function spreadingCrown(b: Batch, top: Vec, species: Species, crown: number, radius: number, yaw: number, trunk: number, rand: Random) {
   const [x, y, z] = top
   const pine = species === PINE
+  const kind = pine ? 'needles' : 'leaves'
   const bare = !pine && b.season === 'winter'
   const [shade, leaf, sun] = foliage(b, species, rand)
   const toy = b.style === 'Diorama'
@@ -326,7 +327,7 @@ function spreadingCrown(b: Batch, top: Vec, species: Species, crown: number, rad
   const bark = species.bark
   b.level = 0
   if (!bare) {
-    b.blob(x, y + crown * 0.55, z, radius * 0.81, crown * depth, radius * 0.68, sun, yaw)
+    b.blob(x, y + crown * 0.55, z, radius * 0.81, crown * depth, radius * 0.68, sun, yaw, kind)
     if (b.season === 'winter') b.blob(x, y + crown * 0.69, z, radius * 0.79, crown * 0.15, radius * 0.66, SNOW, yaw)
   }
   for (let i = 0; i < 3; i++) {
@@ -355,7 +356,7 @@ function spreadingCrown(b: Batch, top: Vec, species: Species, crown: number, rad
     }
     const width = radius * (toy ? 0.84 : 0.59 + rand() * 0.18)
     b.level = 0
-    b.blob(u, h, v, width, crown * depth, width * 0.86, i === 0 ? shade : leaf, -angle)
+    b.blob(u, h, v, width, crown * depth, width * 0.86, i === 0 ? shade : leaf, -angle, kind)
     if (b.season === 'winter') b.blob(u, h + crown * 0.14, v, width * 0.94, crown * 0.14, width * 0.74, SNOW, -angle)
     else if (species === FRUIT) {
       b.level = 2
@@ -368,7 +369,7 @@ function spreadingCrown(b: Batch, top: Vec, species: Species, crown: number, rad
       }
     } else if (!toy && i !== 1) {
       b.level = 1
-      b.blob(u + dx * 0.57, h + crown * 0.08, v + dz * 0.57, width * 0.62, crown * depth * 0.58, width * 0.63, i ? sun : leaf, -angle)
+      b.blob(u + dx * 0.57, h + crown * 0.08, v + dz * 0.57, width * 0.62, crown * depth * 0.58, width * 0.63, i ? sun : leaf, -angle, kind)
     }
   }
 }
@@ -474,10 +475,10 @@ function shrubs(b: Batch, x: number, y: number, z: number, shade: boolean, rand:
     return
   }
   const [dark, leaf, light] = foliage(b, ALDER, rand)
-  b.blob(x, y + size * 0.32, z, size, size * 0.55, size * 0.76, dark, yaw)
-  b.blob(x + size * 0.31, y + size * 0.64, z, size * 0.62, size * 0.51, size * 0.6, leaf, yaw)
+  b.blob(x, y + size * 0.32, z, size, size * 0.55, size * 0.76, dark, yaw, 'leaves')
+  b.blob(x + size * 0.31, y + size * 0.64, z, size * 0.62, size * 0.51, size * 0.6, leaf, yaw, 'leaves')
   b.level = 2
-  b.blob(x - size * 0.66, y + size * 0.3, z, size * 0.5, size * 0.34, size * 0.48, light, yaw)
+  b.blob(x - size * 0.66, y + size * 0.3, z, size * 0.5, size * 0.34, size * 0.48, light, yaw, 'leaves')
 }
 
 function rocks(b: Batch, x: number, y: number, z: number, rand: Random) {
