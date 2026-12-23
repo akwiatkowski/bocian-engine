@@ -25,6 +25,48 @@ const {Simulation, SEASON_DAY} = await vite.ssrLoadModule('/src/simulation/engin
 const {surfaces} = await vite.ssrLoadModule('/src/surfaces.ts')
 const {Scene, MeshPhongMaterial} = await import('three/webgpu')
 
+test('a rotated house admits a walker only through its open door and unloads the interior from above',async()=>{
+  const {Doors,obstacles}=await vite.ssrLoadModule('/src/doors.ts')
+  const {Vector3}=await import('three/webgpu')
+  const {default:Rapier}=await import('@dimforge/rapier3d-compat')
+  await Rapier.init()
+  const house={...source.buildings[0],kind:'house',name:null,footprint:[[-8,2],[-2,8],[8,-2],[2,-8]]}
+  const district=generate({...stand,buildings:[house],forests:[],water:[],waterways:[]},'European')
+  const home=district.entrances[0]
+  const scene=new Scene()
+  const world=new Rapier.World({x:0,y:0,z:0})
+  try {
+    obstacles(world,district.walls)
+    const doors=new Doors(scene,world,district.entrances)
+    world.step()
+    const c=Math.cos(home.yaw),s=Math.sin(home.yaw)
+    const point=(d,u=0)=>new Vector3(home.origin[0]+s*d+c*u,0,home.origin[1]+c*d-s*u)
+    const shoulder=new Rapier.Cylinder(0.8,0.32)
+    const hit=(d,u)=>world.intersectionWithShape(point(d,u),{x:0,y:0,z:0,w:1},shoulder)
+    const closedCount=world.colliders.len()
+    assert.ok(hit(0))
+    doors.update(0,point(1.7),home.yaw)
+    doors.toggle()
+    doors.update(0.5,point(1.7),home.yaw)
+    assert.ok(hit(0,1.3),'wall beside the opening must still block the walker')
+    for(let d=1.2;d>=-1.2;d-=0.1) assert.ok(!hit(d),`obstructed at depth ${d}`)
+    assert.ok(world.colliders.len()>closedCount,'the furnishings must be solid')
+    doors.update(0,point(-1.6),home.yaw+Math.PI)
+    assert.ok(doors.indoors)
+    doors.toggle()
+    doors.update(0.5,point(-1.6),home.yaw+Math.PI)
+    assert.ok(hit(0),'can close the door from inside')
+    assert.ok(doors.indoors)
+    doors.toggle()
+    doors.update(0.5,point(-1.6),home.yaw+Math.PI)
+    assert.ok(!hit(0),'the walker can leave again')
+    doors.reset()
+    assert.ok(hit(0))
+    assert.equal(world.colliders.len(),closedCount)
+    assert.equal(scene.children.filter(child=>child.isGroup).length,0,'no indoor mesh retained after switching cameras')
+  } finally { world.free() }
+})
+
 test('a crown or rock cannot span the entire map',()=>{
   const district = generate(stand,'European')
   let widest=0

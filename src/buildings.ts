@@ -1,17 +1,20 @@
 import type { Batch } from './batch'
-import type { Land } from './terrain'
-import { random, type Ring, type World } from './world'
+import { Zone, type Land } from './terrain'
+import { inside, random, type Building, type Ring, type World } from './world'
+import type { Entrance } from './entrance'
 import { church } from './architecture/church'
 import { approach } from './architecture/approach'
 import { extend, indexPlots } from './architecture/extensions'
-import { design } from './architecture/design'
+import { design, type Design } from './architecture/design'
 import { facade, Wall } from './architecture/facade'
 import { roof, type Span } from './architecture/roof'
 
-export function buildBuildings(world: World, land: Land, b: Batch) {
+export function buildBuildings(world: World, land: Land, b: Batch, buildings: Building[] = world.buildings) {
+  const entrances: Entrance[] = []
+  const wallsXZ: Ring[] = []
   const streets = streetSegments(world.roads)
   const plots = indexPlots(world)
-  for (const building of world.buildings) {
+  for (const building of buildings) {
     // Normalise to clockwise in x,z: local +depth always faces outwards.
     const ring: Ring = []
     for (const p of building.footprint) {
@@ -35,7 +38,7 @@ export function buildBuildings(world: World, land: Land, b: Batch) {
     const variation = random(seed)
     const district = random(Math.imul(Math.floor(x / 86), 73856093) ^ Math.imul(Math.floor(z / 86), 19349663))
     const style = design(building, Math.abs(area), span.width, variation, b, district())
-    const front = frontage(walls, streets, span, style.church)
+    const front = frontage(walls, streets, span, style, land, ring, world.sizeMeters/2-2)
 
     // Keep a level threshold above the highest wall contact. Sink the stone
     // plinth past the lower contours rather than bending the house to fit.
@@ -49,8 +52,31 @@ export function buildBuildings(world: World, land: Land, b: Batch) {
         high = Math.max(high, height)
       }
     }
+    // Include interior terrain crests, not only the wall contacts. A hillside
+    // crossing the footprint must never protrude through the finished floor.
+    const spacing = world.terrain.resolution
+    const radius = Math.hypot(span.width,span.length)/2
+    for (let z0=Math.ceil((z-radius)/spacing)*spacing;z0<=z+radius;z0+=spacing) {
+      for (let x0=Math.ceil((x-radius)/spacing)*spacing;x0<=x+radius;x0+=spacing) {
+        const rise=land.height(x0,z0)
+        if (rise>high && inside(x0,z0,ring)) high=rise
+      }
+    }
     const floor = high + (style.shed ? 0.08 : 0.23)
     const porch = style.house ? extend(walls, front, span.centre, style, floor, plots, land) : 0
+    if ((!style.workshop && front.width>=1.35) || style.church) {
+      const u=front.door(style)
+      const width=Math.min(style.church ? 1.94 : 1.28,front.width-0.28)
+      front.opening={u,width}
+      const origin=front.point(u,0)
+      entrances.push({ring,origin,yaw:front.yaw,floor:floor+0.055,width,
+        height:style.height/style.floors-0.055,kind:building.kind,era:style.era,
+        wood:style.wood,trim:style.trim,derelict:b.derelict,seed})
+      // One open polyline around the perimeter; the hinged leaf fills the gap.
+      const index=walls.indexOf(front)
+      wallsXZ.push([front.point(u+width/2,0), ...ring.slice(index+1), ...ring.slice(0,index+1), front.point(u-width/2,0)])
+      land.reservePath(origin,front.point(u,porch+2.6),width/2+0.45)
+    } else wallsXZ.push([...ring,ring[0]])
     for (const wall of walls) facade(wall, style, low - 0.54, floor, wall === front, land.height, variation, porch)
     roof(walls, ring, span, style, floor + style.height, front, variation)
     if (style.church) church(walls, front, style, floor, land.height)
@@ -63,6 +89,7 @@ export function buildBuildings(world: World, land: Land, b: Batch) {
     }
   }
   b.level = 0
+  return {entrances,wallsXZ}
 }
 
 // The longest uninterrupted wall usually gives the direction of local
@@ -111,14 +138,26 @@ function streetSegments(roads: World['roads']) {
   return segments
 }
 
-function frontage(walls: Wall[], streets: Street[], span: Span, church: boolean) {
-  let front = walls[0], best = Infinity
+function frontage(walls: Wall[], streets: Street[], span: Span, style:Design, land:Land, ring:Ring, edge:number) {
+  let front = walls[0], best = Infinity, hasAccess = false
   for (const wall of walls) {
-    if (best === Infinity && wall.width > front.width) front = wall
-    if (wall.width < 1.68) continue
-    const [x, z] = wall.point(wall.width / 2, 0)
+    const u=wall.door(style)
+    // Reject party walls and narrow notches even when a road runs behind them.
+    const accessible = wall.width>=1.68 && [-0.38,0,0.38].every(offset=>{
+      const [x,z]=wall.point(u+offset,1.3)
+      return Math.max(Math.abs(x),Math.abs(z)) < edge
+        && inside(...wall.point(u+offset,-0.87),ring)
+        && !((land.zone(x,z) | land.zone(...wall.point(u+offset,0.5))) & (Zone.Water | Zone.Building | Zone.Rail))
+    })
+    if (!accessible) {
+      if (!hasAccess && wall.width>front.width) front=wall
+      continue
+    }
+    if (!hasAccess || (best===Infinity && wall.width>front.width)) front=wall
+    hasAccess=true
+    const [x, z] = wall.point(u, 0)
     // A church normally presents the gable, not the side of its nave.
-    const flank = church && Math.abs(wall.dx * span.dx + wall.dz * span.dz) > 0.6
+    const flank = style.church && Math.abs(wall.dx * span.dx + wall.dz * span.dz) > 0.6
     const penalty = flank ? 8 : 1 + 1.8 / wall.width
     for (const road of streets) {
       const u = x - road.x, v = z - road.z

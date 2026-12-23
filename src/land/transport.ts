@@ -13,6 +13,15 @@ export const PAVING = {
 }
 const PLATFORM = 0.83
 
+function nextToBuilding(zone:Height,x:number,z:number) {
+  const clearance=2.6 // m, same approach as an entrance without a porch
+  for (let i=0;i<8;i++) {
+    const angle=i*Math.PI/4
+    if (zone(x+clearance*Math.sin(angle),z+clearance*Math.cos(angle)) & Zone.Building) return true
+  }
+  return false
+}
+
 export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height, shore: Height, zone: Height, heights: Float32Array, bridges: Deck[]) {
   const heritage = b.style==='Heritage', reclaimed = b.style==='Rewilded'
   const growth = random(16383) // separate from the architectural seed
@@ -75,7 +84,9 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
         const [x,y,z] = crack
         const size = (reclaimed ? 0.42 : 0.12)*(1+growth())
         b.blob(x,y,z,size*1.5,size,size,0x62783f)
-        if (reclaimed && Math.abs(offset)>1.4 && growth()<0.18) {
+        // The road pass precedes door placement. Leave a porch-depth strip
+        // beside even untagged footprints free of solid roadside saplings.
+        if (reclaimed && Math.abs(offset)>1.4 && growth()<0.18 && !nextToBuilding(zone,x,z)) {
           b.cone(x,y+0.96,z,0.09,2.1,0x64473b)
           b.trunk(x,z,0.09)
           b.blob(x,y+1.85,z,0.68,1.15,0.71,0x668042)

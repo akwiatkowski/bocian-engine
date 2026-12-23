@@ -9,6 +9,8 @@ import { atmosphere, lens } from './air'
 import { options } from './options'
 import { panorama } from './panorama'
 import { life } from './life'
+import { exploration } from './explore'
+import { wildlife } from './wildlife'
 import { railTraffic } from './trains'
 import { graphics } from './quality'
 import { SEASON_DAY, Simulation } from './simulation/engine'
@@ -86,7 +88,9 @@ function show(district: District) {
   const lenses = new Map<T.Camera,T.PostProcessing>()
   weather.onclick = () => engine.setScenario(engine.state.scenario==='rain' ? 'natural' : 'rain')
   const drive = railTraffic(scene,district)
-  nav = new Navigation(canvas,district)
+  nav = new Navigation(canvas,district,scene)
+  const explore = exploration(nav,district)
+  const animals = wildlife(scene,district)
   const animate = life(scene,nav,district)
   const sound = soundscape(district,document.querySelector<HTMLButtonElement>('#sound')!,nav)
   const pose = sessionStorage.getItem('bocian-pose')
@@ -124,6 +128,9 @@ function show(district: District) {
         if (document.pointerLockElement) document.exitPointerLock()
         graphicsDialog.showModal()
         break
+      case 'KeyX':
+        if (nav.mode==='walk') nav.doors.toggle()
+        break
       case 'KeyR': weather.click(); break
       case 'KeyO': modes[0].click(); break
       case 'KeyI': modes[1].click(); break
@@ -151,6 +158,7 @@ function show(district: District) {
     }
     drive(now/1000,state)
     const camera = nav.update(help.open || graphicsDialog.open ? 0 : Math.min(elapsed,0.06))
+    explore(now)
     previous = now
     const range = nav.mode === 'walk' ? 0 : nav.distance
     const anchor = nav.target
@@ -161,6 +169,7 @@ function show(district: District) {
     adapt(elapsed,!first && !paused && active)
     const changed = dirty || moving
     if (changed || skyChanged || !stats.hidden || now-lastFrame>=1000/15) {
+      const elapsedDraw=lastFrame && !help.open && !graphicsDialog.open ? (now-lastFrame)/1000 : 0
       lastFrame=now
       const plan = nav.mode === 'plan'
       if (changed || skyChanged) {
@@ -185,6 +194,9 @@ function show(district: District) {
       controls(camera)
       sound(camera,state,night,engine.hours)
       animate(now/1000,night,state)
+      const outside=nav.mode==='walk' && !nav.doors.indoors
+      // Orthographic zoom changes the frustum, not its 800 m camera offset.
+      animals(elapsedDraw,state,nav.mode==='plan' ? anchor : camera.position,outside,outside && nav.sprinting)
       if (quality.effects) {
         let post = lenses.get(camera)
         if (!post) {

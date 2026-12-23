@@ -13,6 +13,7 @@
   <dialog><form method="dialog"><button aria-label="Close">×</button></form><h2>Explore the landscape</h2>
     <dl>
       <dt>Move / run</dt><dd>W A S D · Shift</dd><dt>Look around</dt><dd>Drag · Q / E</dd>
+      <dt>Open / close nearby door</dt><dd>X</dd>
       <dt>Pan overhead</dt><dd>Right drag</dd><dt>Zoom</dt><dd>Scroll</dd>
       <dt>Orbit / Iso / Walk</dt><dd>O / I / F</dd><dt>Lock mouse on foot</dt><dd>Double click</dd>
       <dt>Release mouse / close panel</dt><dd>Esc</dd><dt>Day / Dusk / Night</dt><dd>1 / 2 / 3</dd>
@@ -113,6 +114,8 @@
         <dl class="readings" id="local-values"></dl>
       </div>
     </section>
+    <div id="found" role="status" hidden><small>DISCOVERED</small><span></span></div>
+    <button id="door" class="panel" hidden><kbd>X</kbd><span></span></button>
     <div id="dock">
       <nav id="places" class="panel" aria-label="Landmarks"></nav>
       <nav id="modes" class="panel" aria-label="Camera">

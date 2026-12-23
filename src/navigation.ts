@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import RAPIER from '@dimforge/rapier3d-compat'
 import type { District } from './generate'
 import { deckHeight } from './seasons'
+import { Doors, obstacles } from './doors'
 
 const EYE = 1.68 // eye height in metres
 const RADIUS = 0.32 // pedestrian clearance, including shoulders
@@ -37,21 +38,16 @@ export class Navigation {
   view = 0
   private district: District
 
-  constructor(canvas: HTMLCanvasElement, district: District) {
+  readonly doors:Doors
+  sprinting=false
+
+  constructor(canvas: HTMLCanvasElement, district: District, scene:T.Scene) {
     this.district = district
     // Horizontal collision space: the rendered height field supplies the exact
     // foot elevation. A single obstacle spans all elevations, also on hillsides.
     const {walls,trunks} = district
-    for (const ring of walls) {
-      for (let j=1; j<ring.length; j++) {
-        const [x,z]=ring[j-1], [u,v]=ring[j]
-        const len = Math.hypot(u-x,v-z)
-        if (len < 0.01) continue
-        const angle = Math.atan2(z-v,u-x)/2
-        this.physics.createCollider(RAPIER.ColliderDesc.cuboid(len/2,2,0.08)
-          .setTranslation((x+u)/2,0,(z+v)/2).setRotation({x:0,y:Math.sin(angle),z:0,w:Math.cos(angle)}))
-      }
-    }
+    obstacles(this.physics,walls)
+    this.doors=new Doors(scene,this.physics,district.entrances)
     for (let i=0; i<trunks.length; i+=3) {
       this.physics.createCollider(RAPIER.ColliderDesc.cylinder(2,trunks[i+2]).setTranslation(trunks[i],0,trunks[i+1]))
     }
@@ -92,6 +88,11 @@ export class Navigation {
   // interpolate the two planes before choosing the upper one: interpolating
   // max(ground, water) would let the walker float beyond the visible ice.
   private elevation(x:number,z:number,walking:boolean) {
+    const base=this.outdoorHeight(x,z,walking)
+    return this.mode==='walk' ? this.doors.footing(x,z,base) : base
+  }
+
+  private outdoorHeight(x:number,z:number,walking:boolean) {
     const {ground,surface,clearance,decks} = this.district
     const {cols,rows,spacing} = ground
     const u = T.MathUtils.clamp(x/spacing + (cols-1)/2,0,cols-1)
@@ -185,6 +186,7 @@ export class Navigation {
   }
 
   visit(index:number) {
+    this.doors.reset()
     this.view = index
     const {target,feet,yaw,distance} = this.district.views[index]
     this.moved = false
@@ -200,6 +202,7 @@ export class Navigation {
 
   switchTo(mode:Mode) {
     if (this.mode === mode) return
+    this.doors.reset()
     if (document.pointerLockElement) document.exitPointerLock()
     this.mode = mode
     if (mode === 'walk') {
@@ -258,9 +261,11 @@ export class Navigation {
       this.target.set(x,this.height(x,z)+2,z) // frame the train at window height (m)
     }
     const speed = walking ? WALK : this.distance*0.55
+    this.sprinting=walking && (right!==0 || back!==0) && this.keys.has('ShiftLeft')
     if (right || back) this.pan(right,back,speed*dt*(keys.has('ShiftLeft') ? 3 : 1)/Math.hypot(right,back))
     if (keys.has('KeyQ')) this.yaw += dt
     if (keys.has('KeyE')) this.yaw -= dt
+    if (walking) this.doors.update(dt,this.target,this.yaw)
     const camera = this.mode === 'plan' ? this.parallel : this.perspective
     if (camera === this.parallel) {
       const h = this.distance*Math.tan(FOV*Math.PI/360)

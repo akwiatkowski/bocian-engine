@@ -41,7 +41,7 @@ export function life(scene:T.Scene, nav:Navigation, district:District) {
     }
     if (weather.rain && !fall) fall = precipitation(scene)
     if (fall) fall(nav,seconds,night,state,wind)
-    const walking = nav.mode==='walk'
+    const walking = nav.mode==='walk' && !nav.doors.indoors
     const dx=p.x-last.x, dz=p.z-last.z, distance=Math.hypot(dx,dz)
     if (!walking || !onFoot || distance>3) last.copy(p)
     else if (distance>=STRIDE) {
@@ -113,7 +113,7 @@ function precipitation(scene:T.Scene) {
   let previous = 0
   return (nav:Navigation,seconds:number,night:number,state:WorldState,wind:T.Vector2) => {
     const {weather,environment} = state
-    drops.visible = weather.rain>0
+    drops.visible = weather.rain>0 && !nav.doors.indoors
     if (!drops.visible) return
     const p = nav.target
     const site = cell(environment,p.x,p.z)

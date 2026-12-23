@@ -108,7 +108,9 @@ export function buildSettlement(world: World, land: Land, b: Batch) {
       const sx = (c[0]-a[0])/n, sz = (c[1]-a[1])/n
       for (let j = 0; j < n; j++) {
         const x = a[0]+sx*j, z = a[1]+sz*j, mx = x+sx/2, mz = z+sz/2
-        if (!valid(mx,mz) || land.zone(mx,mz) & occupied) continue
+        // Both posts must clear the approach too: the midpoint can lie just
+        // outside a reserved path while the end of the panel blocks the door.
+        if (!valid(mx,mz) || (land.zone(x,z) | land.zone(mx,mz) | land.zone(x+sx,z+sz)) & occupied) continue
         // A 4 m driveway to the street cuts right through the plot boundary.
         if ((mx-home[0])*dx + (mz-home[1])*dz > 0 && Math.abs((mx-home[0])*dz - (mz-home[1])*dx) < 2*run) continue
         const y = land.height(x,z), y1 = land.height(x+sx,z+sz)

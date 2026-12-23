@@ -95,7 +95,13 @@ function tower(front: Wall, floor: number, style: Design, ground: Height) {
   const corners: Ring = [front.point(left, 0.24), front.point(right, 0.24),
     front.point(right, 0.24 - width), front.point(left, 0.24 - width)]
   b.level = 0
-  front.box(x, (top + floor) / 2, depth, width, top - floor, width, style.wall)
+  // The tower shares the entrance with the nave. Leave the ground storey hollow.
+  const lintel = floor + 2.26
+  front.box(x, (top + lintel) / 2, depth, width, top - lintel, width, style.wall)
+  const gap = front.opening!.width
+  for (const sign of [-1,1]) {
+    front.box(x+sign*(width+gap)/4,floor+1.13,0.12,(width-gap)/2,2.26,0.24,style.wall)
+  }
   front.box(x, floor - 0.52, depth, width, 1.04, width, STONE)
   for (const y of [floor + 4.65, top - 3.42, top - 0.38]) {
     front.box(x, y, depth, width + 0.28, 0.21, width + 0.28, style.trim)
@@ -117,15 +123,15 @@ function tower(front: Wall, floor: number, style: Design, ground: Height) {
     const centre = width / 2
     b.level = 0
     const portal = Math.min(width * 0.63, 2.27)
-    wall.panel(centre, floor + 1.59, 0.061, portal + 0.58, 3.18, style.trim)
+    wall.panel(centre, floor + 2.72, 0.061, portal + 0.58, 0.92, style.trim)
+    for (const sign of [-1,1]) wall.box(centre+sign*(gap/2+0.12),floor+1.15,0.08,0.24,2.3,0.15,style.trim)
     b.tri(wall.at(centre - portal / 2 - 0.29, floor + 3.18, 0.061),
       wall.at(centre + portal / 2 + 0.29, floor + 3.18, 0.061), wall.at(centre, floor + 4.3, 0.061), style.trim)
-    wall.panel(centre, floor + 1.46, 0.092, portal, 2.92, style.wood)
+    wall.panel(centre, floor + 2.59, 0.092, portal, 0.66, style.wood)
     b.tri(wall.at(centre - portal / 2, floor + 2.92, 0.092), wall.at(centre + portal / 2, floor + 2.92, 0.092),
       wall.at(centre, floor + 3.91, 0.092), IRON)
     steps(wall, centre, floor + 0.07, portal + 0.54, ground)
-    wall.panel(centre, floor + 1.46, 0.128, 0.065, 2.92, IRON)
-    for (const y of [0.59, 2.21]) wall.panel(centre, floor + y, 0.134, portal, 0.115, IRON)
+    wall.panel(centre, floor + 2.32, 0.134, portal, 0.115, IRON)
     wall.box(centre, floor + 3.35, 0.129, 0.072, 0.61, 0.066, GILT)
     wall.box(centre, floor + 3.45, 0.129, 0.43, 0.066, 0.066, GILT)
   }
@@ -139,7 +145,11 @@ export function church(walls: Wall[], front: Wall, style: Design, floor: number,
     if (width < 2) continue
     b.level = 0
     wall.box(width / 2, top - 0.32, 0, width + 0.1, 0.33, 0.36, style.trim)
-    wall.panel(width / 2, floor + 0.98, 0.019, width, 0.27, style.trim)
+    if (wall.opening) {
+      // The nave's horizontal stone course ends at the tower, not inside its portal.
+      const edge=(width-Math.min(4.23,width*0.69))/2
+      for (const x of [edge/2,width-edge/2]) wall.panel(x,floor+0.98,0.019,edge,0.27,style.trim)
+    } else wall.panel(width / 2, floor + 0.98, 0.019, width, 0.27, style.trim)
     const bays = Math.max(1, Math.floor(width / 3.02))
     const step = (width - 0.68) / bays
     for (let i = 0; i <= bays; i++) {
