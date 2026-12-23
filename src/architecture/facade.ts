@@ -1,6 +1,7 @@
 import type { Batch, Vec } from '../batch'
 import type { Height, Point } from '../world'
-import { GLASS, IRON, STONE, type Design } from './design'
+import { GLASS, IRON, SNOW, STONE, type Design } from './design'
+import { brokenGlass, weathering } from './decay'
 
 // Wall coordinates run left to right as seen from outside. Depth is positive
 // toward the viewer; heights stay in the same datum as the terrain.
@@ -12,6 +13,7 @@ export class Wall {
   readonly dx: number
   readonly dz: number
   readonly yaw: number
+  garage?: [number, number]
 
   constructor(b: Batch, start: Point, end: Point) {
     this.b = b
@@ -23,6 +25,16 @@ export class Wall {
     this.dx = x / this.width
     this.dz = z / this.width
     this.yaw = -Math.atan2(z, x)
+  }
+
+  bays(style: Design) {
+    return Math.max(1, Math.floor((this.width - 0.32) / (style.block ? 2.85 : 2.62)))
+  }
+
+  door(style: Design) {
+    if (style.church || style.shop) return this.width / 2
+    const bays = this.bays(style)
+    return this.width * (Math.floor(bays / 2) + 0.5) / bays
   }
 
   point(u: number, depth: number): Point {
@@ -38,6 +50,11 @@ export class Wall {
       w, h, d, colour, this.yaw, pitch)
   }
 
+  snow(u: number, top: number, depth: number, w: number, d: number, thickness: number, pitch = 0) {
+    if (this.b.season !== 'winter') return
+    this.box(u, top + thickness / (2 * Math.cos(pitch)) - 0.008, depth, w + 0.035, thickness, d + 0.035, SNOW, pitch)
+  }
+
   panel(u: number, y: number, depth: number, w: number, h: number, colour: number) {
     const left = u - w / 2, right = u + w / 2
     const bottom = y - h / 2, top = y + h / 2
@@ -46,13 +63,14 @@ export class Wall {
   }
 
   glass(u: number, y: number, depth: number, w: number, h: number, colour: number, lit: boolean) {
+    if (this.b.derelict) return this.panel(u, y, depth, w, h, 0x222522)
     if (!lit) return this.panel(u, y, depth, w, h, colour)
     this.b.window(...this.at(u, y, depth - 0.016), w, h, 0.032, colour, this.yaw)
   }
 }
 
 export function facade(wall: Wall, style: Design, bottom: number, floor: number,
-  front: boolean, ground: Height, random: () => number) {
+  front: boolean, ground: Height, random: () => number, porch: number) {
   const { b, width } = wall
   const centre = width / 2
   const top = floor + style.height
@@ -62,13 +80,22 @@ export function facade(wall: Wall, style: Design, bottom: number, floor: number,
   wall.panel(centre, (floor + top) / 2, 0, width, style.height, style.wall)
   b.level = 1
   wall.box(centre, floor, 0, width, 0.13, 0.21, style.church ? style.trim : 0xaba091)
-  if (style.church || width < 0.8) return
+  if (width < 0.8) return
+  if (style.repair === 'weathered' || b.derelict) weathering(wall, style, floor, random)
+  if (style.church) return
 
   wall.panel(centre, top - 0.14, 0.014, width, 0.28, style.wood)
   wall.box(centre, top - 0.21, 0, width + 0.07, 0.14, 0.22, style.timber ? style.wood : style.trim)
-  if (style.timber) {
+  const nordic = b.style === 'Nordic', model = b.style === 'Diorama'
+  if (nordic || model) {
+    b.level = 0
+    for (const x of [0.12, width - 0.12]) wall.box(x, (top + floor) / 2, 0, 0.26, style.height, 0.21, style.trim)
+    wall.box(centre, top - 0.15, 0, width + 0.15, model ? 0.32 : 0.17, 0.33, style.trim)
+    if (model) wall.box(centre, floor + 0.07, 0, width + 0.2, 0.28, 0.38, style.trim)
+  }
+  if (style.timber && !style.gableBeams) {
     b.level = 2
-    for (let x = 0.25; x < width; x += 0.28) wall.panel(x, (top + floor) / 2, 0.011, 0.019, style.height, 0x694e3e)
+    for (let x = 0.25; x < width; x += 0.28) wall.panel(x, (top + floor) / 2, 0.011, 0.023, style.height, style.wood)
   }
   if (style.shed) {
     shedWall(wall, style, floor, front, ground)
@@ -80,19 +107,26 @@ export function facade(wall: Wall, style: Design, bottom: number, floor: number,
     const y = floor + level * story
     wall.panel(centre, y - 0.12, 0.018, width, 0.25, style.trim)
     wall.box(centre, y - 0.18, 0, width, 0.065, 0.19, STONE)
+    wall.snow(centre, y - 0.145, 0.06, width, 0.095, 0.043)
   }
-  if (style.brick || style.gableBeams) {
+  if (style.brick) {
     b.level = 2
     for (const x of [0.12, width - 0.12]) {
-      if (style.brick) {
-        for (let y = floor + 0.2; y < top - 0.2; y += 0.52) wall.panel(x, y, 0.027, 0.24, 0.23, style.trim)
-      } else wall.panel(x, (top + floor) / 2, 0.025, 0.17, style.height, style.wood)
+      for (let y = floor + 0.2; y < top - 0.2; y += 0.52) wall.panel(x, y, 0.027, 0.24, 0.23, style.trim)
     }
   }
 
-  const bays = Math.max(1, Math.floor((width - 0.32) / (style.block ? 2.85 : 2.62)))
+  const bays = wall.bays(style)
   const spacing = width / bays
   const entrance = Math.floor(bays / 2)
+  if (style.gableBeams) {
+    b.level = 0
+    for (let i = 0; i <= bays; i++) {
+      const u = Math.min(width - 0.09, Math.max(0.09, i * spacing))
+      wall.panel(u, (top + floor) / 2, 0.029, 0.18, style.height, style.wood)
+    }
+    for (let i = 0; i <= style.floors; i++) wall.panel(centre, floor + story * i, 0.031, width, 0.21, style.wood)
+  }
   for (let level = 0; level < style.floors; level++) {
     const y = floor + level * story
     if (!level && style.shop && front) {
@@ -102,13 +136,21 @@ export function facade(wall: Wall, style: Design, bottom: number, floor: number,
     for (let bay = 0; bay < bays; bay++) {
       const x = (bay + 0.5) * spacing
       if (!level && front && bay === entrance) {
-        entranceDoor(wall, style, x, floor, ground, true)
+        entranceDoor(wall, style, x, floor, ground, !porch)
         continue
       }
-      if (!front && !style.block && random() < 0.16) continue
+      if (!level && wall.garage && x + 1 > wall.garage[0] && x - 1 < wall.garage[1]) continue
       const balcony = level > 0 && style.balcony && spacing > 2.45
         && (style.block ? width > 10 && bay % 3 === 1 : front && bay === entrance)
-      const w = Math.min(spacing - 0.75, style.block || balcony ? 1.57 : 1.23)
+      if (style.gableBeams && !balcony) {
+        b.level = 1
+        for (const sign of [-1, 1]) b.beam(wall.at(x, y + 0.13, 0.036),
+          wall.at(x + sign * (spacing / 2 - 0.07), y + 0.68, 0.036), 0.11, 0.11, style.wood)
+      }
+      if (!front && !style.block && random() < 0.16) continue
+      const modern = style.era === 'Contemporary' && !nordic && !model
+      const sash = style.block || balcony ? 1.57 : 1.23
+      const w = Math.min(spacing - 0.75, modern ? 1.94 : sash)
       const h = Math.min(1.48, story * 0.49)
       const sill = balcony ? 0.16 : 0.84
       const head = 0.84 + h
@@ -125,17 +167,31 @@ export function glazing(wall: Wall, style: Design, x: number, y: number, w: numb
   const pane = GLASS[Math.floor(random() * GLASS.length)]
   const sill = y - h / 2
   const head = y + h / 2
+  // Replacement sashes form a continuous run, not a random mixture of panes.
+  const replaced = style.repair === 'renovated' && (x - wall.width / 2) * style.scar >= 0
+  const modern = replaced || (style.era === 'Contemporary' && b.style === 'European')
+  const frame = replaced ? 0xf6f5eb : style.trim
+  const model = b.style === 'Diorama'
   b.level = 0
-  wall.glass(x, y, 0.067, w - 0.11, h - 0.12, pane, random() < 0.4)
+  wall.glass(x, y, 0.067, w - 0.11, h - 0.12, modern ? 0x385566 : pane, random() < 0.4)
   b.level = 1
   // Shadow reveal, pale outer casing and the sash in front of the glass.
-  wall.panel(x, y, 0.021, w + 0.28, h + 0.24, style.trim)
-  wall.panel(x, y, 0.037, w + 0.09, h + 0.09, 0x393834)
-  wall.panel(x, y, 0.049, w, h, style.block ? style.trim : style.wood)
-  wall.panel(x, y, 0.082, 0.062, h, style.trim)
-  wall.panel(x, y + h * 0.18, 0.082, w, 0.061, style.trim)
-  wall.box(x, sill - 0.055, 0.092, w + 0.34, 0.104, 0.29, style.trim)
-  if (shutters) {
+  wall.panel(x, y, 0.033, w + 0.28, h + 0.24, frame)
+  wall.panel(x, y, 0.043, w + 0.09, h + 0.09, 0x393834)
+  wall.panel(x, y, 0.055, w, h, style.block || replaced ? frame : style.wood)
+  if (b.derelict) {
+    brokenGlass(wall, x, y, w, h, random)
+  } else if (modern) {
+    wall.panel(x + 0.18 * w, y, 0.082, 0.097, h, replaced ? frame : style.wood)
+  } else {
+    wall.panel(x, y, 0.082, model ? 0.115 : 0.062, h, frame)
+    wall.panel(x, y + h * 0.18, 0.082, w, model ? 0.12 : 0.061, frame)
+    if (style.era === 'Prussian' || b.style === 'Nordic') wall.panel(x, y - h * 0.16, 0.083, w, 0.042, frame)
+  }
+  b.level = 1
+  wall.box(x, sill - 0.055, 0.092, w + 0.34, 0.104, 0.29, frame)
+  wall.snow(x, sill, 0.159, w + 0.27, 0.162, 0.055 + style.snow * 0.22)
+  if (shutters && !replaced && !b.derelict) {
     for (const sign of [-1, 1]) {
       const u = x + sign * (w * 0.72 + 0.06)
       b.level = 1
@@ -145,17 +201,23 @@ export function glazing(wall: Wall, style: Design, x: number, y: number, w: numb
     }
   }
   b.level = 2
-  wall.panel(x, head - h * 0.19, 0.074, w - 0.15, 0.039, 0x9caeaa)
+  if (!b.derelict) wall.panel(x, head - h * 0.19, 0.074, w - 0.15, 0.039, 0x9caeaa)
   if (!style.block) {
-    wall.box(x, head + 0.084, 0.058, w + 0.33, 0.112, 0.17, style.trim)
-    if (style.brick) wall.panel(x, head + 0.105, 0.153, 0.2, 0.22, 0xc68a62)
+    wall.box(x, head + 0.084, 0.058, w + 0.33, 0.112, 0.17, frame)
+    wall.snow(x, head + 0.14, 0.085, w + 0.31, 0.12, 0.045)
+    if (style.brick) {
+      for (let i = -2; i <= 2; i++) wall.panel(x + i * w / 5, head + 0.105, 0.153,
+        w * 0.179, 0.22 - Math.abs(i) * 0.035, i ? 0x9e5037 : 0xd4996b)
+    }
   }
 }
 
 function balconyRail(wall: Wall, x: number, floor: number, width: number, colour: number) {
   wall.b.level = 1
   wall.box(x, floor, 0.48, width, 0.17, 1.07, colour)
+  wall.snow(x, floor + 0.085, 0.51, width - 0.08, 0.92, 0.1)
   wall.box(x, floor + 1, 0.97, width, 0.074, 0.074, IRON)
+  wall.snow(x, floor + 1.037, 0.97, width, 0.074, 0.05)
   for (const side of [-1, 1]) {
     const u = x + side * (width / 2 - 0.04)
     wall.box(u, floor + 0.53, 0.97, 0.061, 0.96, 0.061, IRON)
@@ -189,9 +251,14 @@ function entranceDoor(wall: Wall, style: Design, x: number, floor: number, groun
   wall.panel(x, floor + 1.13, 0.046, 1.25, 2.26, 0x332b29)
   wall.glass(x, floor + 1.58, 0.108, 0.81, 0.81, GLASS[0], true)
   wall.panel(x, floor + 1.58, 0.12, 0.052, 0.81, style.wood)
+  if (b.derelict) {
+    for (const sign of [-1, 1]) b.beam(wall.at(x - 0.64, floor + 1.32 + sign * 0.47, 0.17),
+      wall.at(x + 0.64, floor + 1.32 - sign * 0.47, 0.17), 0.058, 0.18, 0x836044)
+  }
   steps(wall, x, floor + 0.055, 1.68, ground)
   if (porch) {
     wall.box(x, floor + 2.46, 0.45, 1.91, 0.115, 1.06, style.roof, 0.18)
+    wall.snow(x, floor + 2.52, 0.45, 1.91, 1.06, style.snow, 0.18)
     for (const side of [-1, 1]) {
       const u = x + side * 0.77
       b.beam(wall.at(u, floor + 1.93, 0), wall.at(u, floor + 2.35, 0.71), 0.084, 0.084, style.wood)
@@ -211,7 +278,8 @@ function storefront(wall: Wall, style: Design, floor: number, story: number, gro
   const centre = width / 2
   entranceDoor(wall, style, centre, floor, ground, false)
   if (width < 3.75) return
-  const awning = style.wood === 0x38594b ? 0x276151 : 0xa84032
+  const canvas = style.wood === 0x38594b ? 0x276151 : 0xa84032
+  const awning = b.derelict ? 0x735145 : canvas
   const length = width - 0.6
   const pane = width / 2 - 1.34
   for (const sign of [-1, 1]) {
@@ -223,12 +291,20 @@ function storefront(wall: Wall, style: Design, floor: number, story: number, gro
     wall.box(x, floor + 0.42, 0.09, pane + 0.25, 0.11, 0.3, style.trim)
     for (let u = 1.1; u < pane; u += 1.1) wall.panel(x - pane / 2 + u, floor + 1.36, 0.09, 0.059, 1.74, style.trim)
     wall.panel(x, floor + 1.83, 0.09, pane, 0.067, style.trim)
+    if (b.derelict) {
+      for (let i = 0; i < 4; i++) {
+        const y = floor + 0.71 + i * 0.32
+        b.beam(wall.at(x - pane / 2, y, 0.14), wall.at(x + pane / 2, y + 0.23, 0.14), 0.056, 0.22, 0x826248)
+      }
+    }
   }
   b.level = 0
   wall.box(centre, floor + 2.44, 0.52, length, 0.097, 1.23, awning, 0.24)
+  wall.snow(centre, floor + 2.5, 0.52, length, 1.23, style.snow, 0.24)
   wall.panel(centre, floor + 2.22, 1.105, length, 0.19, awning)
   b.level = 1
   wall.box(centre, floor + story - 0.19, 0.13, width, 0.32, 0.28, awning)
+  if (b.derelict) return
   const stripes = Math.ceil(length / 0.92)
   const stripe = length / (2 * stripes + 1)
   for (let i = 0; i < stripes; i++) {
@@ -248,8 +324,9 @@ function shedWall(wall: Wall, style: Design, floor: number, front: boolean, grou
       const x = width * (i + 0.5) / bays
       const y = floor + style.height - 0.95
       wall.panel(x, y, 0.034, 1.41, 0.71, style.wood)
-      wall.panel(x, y, 0.047, 1.25, 0.56, GLASS[2])
-      wall.panel(x, y, 0.065, 0.057, 0.58, style.trim)
+      wall.glass(x, y, 0.047, 1.25, 0.56, GLASS[2], false)
+      if (b.derelict) b.beam(wall.at(x - 0.67, y + 0.18, 0.08), wall.at(x + 0.67, y - 0.18, 0.08), 0.07, 0.17, 0x8c704d)
+      else wall.panel(x, y, 0.065, 0.057, 0.58, style.trim)
     }
     return
   }

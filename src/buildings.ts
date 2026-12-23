@@ -3,12 +3,14 @@ import type { Land } from './terrain'
 import { random, type Ring, type World } from './world'
 import { church } from './architecture/church'
 import { approach } from './architecture/approach'
+import { extend, indexPlots } from './architecture/extensions'
 import { design } from './architecture/design'
 import { facade, Wall } from './architecture/facade'
 import { roof, type Span } from './architecture/roof'
 
 export function buildBuildings(world: World, land: Land, b: Batch) {
   const streets = streetSegments(world.roads)
+  const plots = indexPlots(world)
   for (const building of world.buildings) {
     // Normalise to clockwise in x,z: local +depth always faces outwards.
     const ring: Ring = []
@@ -31,7 +33,8 @@ export function buildBuildings(world: World, land: Land, b: Batch) {
     const [x, z] = span.centre
     const seed = Math.imul(Math.round(x * 100), 73856093) ^ Math.imul(Math.round(z * 100), 19349663)
     const variation = random(seed)
-    const style = design(building, Math.abs(area), span.width, variation)
+    const district = random(Math.imul(Math.floor(x / 86), 73856093) ^ Math.imul(Math.floor(z / 86), 19349663))
+    const style = design(building, Math.abs(area), span.width, variation, b, district())
     const front = frontage(walls, streets, span, style.church)
 
     // Keep a level threshold above the highest wall contact. Sink the stone
@@ -47,10 +50,11 @@ export function buildBuildings(world: World, land: Land, b: Batch) {
       }
     }
     const floor = high + (style.shed ? 0.08 : 0.23)
-    for (const wall of walls) facade(wall, style, low - 0.54, floor, wall === front, land.height, variation)
+    const porch = style.house ? extend(walls, front, span.centre, style, floor, plots, land) : 0
+    for (const wall of walls) facade(wall, style, low - 0.54, floor, wall === front, land.height, variation, porch)
     roof(walls, ring, span, style, floor + style.height, front, variation)
     if (style.church) church(walls, front, style, floor, land.height)
-    approach(front, style, land, world)
+    approach(front, style, land, world, porch)
   }
   b.level = 0
 }

@@ -45,6 +45,7 @@ const along = new Vector3(), across = new Vector3(), normal = new Vector3()
 
 export class Batch {
   readonly derelict: boolean
+  readonly chimneys: Vec[] = []
   constructor(readonly season: Season, readonly style: Style) {
     this.derelict = style === 'Abandoned' || style === 'Rewilded'
   }

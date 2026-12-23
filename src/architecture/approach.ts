@@ -6,12 +6,10 @@ import type { Wall } from './facade'
 
 // A door and its path share a façade bay. Mark the route before placing fences or
 // plants; never invent a shortcut through a neighbouring building or across a canal.
-export function approach(front: Wall, style: Design, land: Land, world: World) {
+export function approach(front: Wall, style: Design, land: Land, world: World, porch: number) {
   if (style.shed || front.width < 1.65) return
-  const { b, dx, dz, width } = front
-  const bays = Math.max(1,Math.floor((width-0.32)/(style.block ? 2.85 : 2.62)))
-  const u = style.church || style.shop ? width/2 : width*(Math.floor(bays/2)+0.5)/bays
-  const start = front.point(u,0.22)
+  const { b, dx, dz } = front
+  const start = front.point(front.door(style), porch + 0.22)
   const [x,z] = start
   const road = nearestRoad(world.roads,x,z,[-dz,dx])
   const length = road.distance - road.width/2
@@ -35,5 +33,5 @@ export function approach(front: Wall, style: Design, land: Land, world: World) {
     }
     previous=h
   }
-  if (style.church || style.shop) b.pool(x+vx,land.height(x+vx,z+vz),z+vz,radius*2)
+  if (!b.derelict && (style.church || style.shop)) b.pool(x+vx,land.height(x+vx,z+vz),z+vz,radius*2)
 }

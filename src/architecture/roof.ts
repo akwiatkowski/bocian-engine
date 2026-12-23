@@ -1,7 +1,8 @@
 import { ShapeUtils, Vector2 } from 'three'
 import type { Batch, Vec } from '../batch'
 import { inside, type Point, type Ring } from '../world'
-import { IRON, type Design } from './design'
+import { IRON, SNOW, type Design } from './design'
+import { sapling } from './decay'
 import { glazing, Wall } from './facade'
 
 export interface Span {
@@ -73,8 +74,31 @@ function convexParts(ring: Ring) {
   return [ring]
 }
 
-function roofSurface(b: Batch, ring: Ring, planes: Plane[], style: Design, base: number) {
+// Cut the same strip out of every slope, including hips and notched outlines.
+// Renovations cover a run of courses. A collapse takes both slopes, leaving a rim
+// of tile at the wall plate and a real opening onto the exposed attic floor.
+function roofSurface(b: Batch, ring: Ring, planes: Plane[], style: Design, base: number, span: Span) {
+  const wild = b.style === 'Rewilded'
+  const broken = b.derelict && !style.church
+  const patched = style.repair === 'renovated' && !style.snow
+  const { centre, dx, dz, length } = span
+  const skew = broken ? style.scar * 0.78 : 0
+  const x = dx - skew * dz, z = dz + skew * dx
+  const along = { x, z, offset: -x * centre[0] - z * centre[1] }
+  const damage = wild ? 0.26 : 0.12 + Math.abs(style.scar) * 0.31
+  const half = length * (broken ? damage : 0.057 + Math.abs(style.scar) * 0.36)
+  const left = { x: 0, z: 0, offset: length * style.scar - half }
+  const right = { x: 0, z: 0, offset: length * style.scar + half }
+  const rise = Math.min(4.6, span.width * style.pitch * 0.5)
+  const sill = { x: 0, z: 0, offset: base + Math.min(0.47, rise * 0.17) }
+  const course = { x: 0, z: 0, offset: base + rise * (0.25 + 2.1 * Math.abs(style.scar)) }
+  let sprouted = false
   for (const part of convexParts(ring)) {
+    if (broken) {
+      b.level = 0
+      const floor = part.map(([x, z]): Vec => [x, base - 0.18, z])
+      for (let i = 2; i < floor.length; i++) b.tri(floor[0], floor[i - 1], floor[i], 0x332e27)
+    }
     for (let index = 0; index < planes.length; index++) {
       const plane = planes[index]
       let face = part
@@ -83,25 +107,136 @@ function roofSurface(b: Batch, ring: Ring, planes: Plane[], style: Design, base:
         if (face.length < 3) break
       }
       if (face.length < 3) continue
-      const corners = face.map((p): Vec => [p[0], planeHeight(plane, p), p[1]])
-      b.level = 0
-      for (let i = 2; i < corners.length; i++) {
-        const a = corners[0], c = corners[i - 1], d = corners[i]
-        const area = (c[0] - a[0]) * (d[2] - a[2]) - (c[2] - a[2]) * (d[0] - a[0])
-        if (Math.abs(area) > 1e-7) b.tri(a, c, d, style.roof)
+      const patchHere = patched && index === 0
+      if (!broken && !patchHere) {
+        roofPanel(b, face, planes, index, style, base, style.roof)
+        continue
       }
-      for (let j = 0; j < index; j++) {
-        const other = planes[j]
-        for (let k = 0; k < face.length; k++) {
-          const next = (k + 1) % face.length
-          const a = corners[k], c = corners[next]
-          if (Math.abs(a[1] - planeHeight(other, face[k])) > 1e-5 || Math.abs(c[1] - planeHeight(other, face[next])) > 1e-5) continue
-          if (Math.hypot(a[0] - c[0], a[2] - c[2]) > 0.06) b.beam(a, c, 0.19, 0.17, style.roof)
-        }
+      roofPanel(b, clip(face, along, left), planes, index, style, base, style.roof)
+      roofPanel(b, clip(face, right, along), planes, index, style, base, style.roof)
+      const strip = clip(face, left, along)
+      if (strip.length < 3) continue
+      const middle = clip(strip, along, right)
+      if (middle.length < 3) continue
+      if (patchHere) {
+        const newTile = b.style === 'Nordic' ? 0x555c60 : 0xc76843
+        const lower = style.scar > 0 && style.pitch > 0
+        roofPanel(b, clip(middle, plane, course), planes, index, style, base, lower ? newTile : style.roof)
+        roofPanel(b, clip(middle, course, plane), planes, index, style, base, lower ? style.roof : newTile)
+        continue
       }
-      if (style.pitch) tileCourses(b, corners, style.roof, base, Math.hypot(plane.x, plane.z))
+      roofPanel(b, clip(middle, plane, sill), planes, index, style, base, style.roof)
+      const opening = clip(middle, sill, plane)
+      if (opening.length < 3) continue
+      const root = rafters(b, opening, plane, planes, along, style, base)
+      if (root && wild && !sprouted && Math.abs(style.scar) < 0.21) {
+        sapling(b, [root[0], base - 0.18, root[1]], planeHeight(plane, root) - base + 2.45)
+        sprouted = true
+      }
     }
   }
+}
+
+function roofPanel(b: Batch, face: Ring, planes: Plane[], index: number, style: Design, base: number, colour: number) {
+  if (face.length < 3) return
+  const plane = planes[index]
+  const finish = style.snow ? SNOW : colour
+  const corners = face.map((p): Vec => [p[0], planeHeight(plane, p) + style.snow, p[1]])
+  b.level = 0
+  for (let i = 2; i < corners.length; i++) {
+    const a = corners[0], c = corners[i - 1], d = corners[i]
+    const area = (c[0] - a[0]) * (d[2] - a[2]) - (c[2] - a[2]) * (d[0] - a[0])
+    if (Math.abs(area) > 1e-7) b.tri(a, c, d, finish)
+  }
+  for (let j = 0; j < index; j++) {
+    const other = planes[j]
+    for (let k = 0; k < face.length; k++) {
+      const next = (k + 1) % face.length
+      const a = corners[k], c = corners[next]
+      if (Math.abs(a[1] - style.snow - planeHeight(other, face[k])) > 1e-5 ||
+          Math.abs(c[1] - style.snow - planeHeight(other, face[next])) > 1e-5) continue
+      const cap = b.style === 'Diorama' ? 0.38 : 0.19
+      if (Math.hypot(a[0] - c[0], a[2] - c[2]) > 0.06) b.beam(a, c, cap, cap * 0.88, finish)
+    }
+  }
+  if (style.pitch && !style.snow && b.style !== 'Diorama') tileCourses(b, corners, colour, base, Math.hypot(plane.x, plane.z))
+}
+
+function rafters(b: Batch, opening: Ring, plane: Plane, planes: Plane[], along: Plane, style: Design, base: number) {
+  let root: Point | undefined
+  let longest = 0
+  let low = Infinity, high = -Infinity, cx = 0, cz = 0
+  for (const p of opening) {
+    const u = planeHeight(along, p)
+    low = Math.min(low, u)
+    high = Math.max(high, u)
+    cx += p[0]
+    cz += p[1]
+  }
+  cx /= opening.length
+  cz /= opening.length
+  b.level = 0
+  let a = opening[opening.length - 1]
+  for (const c of opening) {
+    const start = planeHeight(plane, a), end = planeHeight(plane, c)
+    // An edge shared with another missing slope is open air, not a cut.
+    const ridge = planes.some(p => p !== plane && Math.abs(start - planeHeight(p, a)) < 1e-5 && Math.abs(end - planeHeight(p, c)) < 1e-5)
+    if (!ridge) {
+      b.quad([a[0], start + style.snow, a[1]], [c[0], end + style.snow, c[1]],
+        [c[0], end - 0.16, c[1]], [a[0], start - 0.16, a[1]], style.snow ? 0xd7e3ed : 0x533625)
+      // Broken courses overhang the cut by different amounts. Project the
+      // jagged ends onto this slope rather than a horizontal overlay.
+      const du = c[0] - a[0], dv = c[1] - a[1]
+      const run = Math.hypot(du, dv)
+      if (run > 0.74) {
+        const count = Math.min(8, Math.ceil(run / 0.84))
+        for (let j = 0; j < count; j++) {
+          const t = (j + 0.4) / count
+          const u = a[0] + t * du, v = a[1] + t * dv
+          const reach = Math.min(0.54, (j % 2 ? 0.29 : 0.51) / Math.hypot(cx - u, cz - v))
+          const x = u + (cx - u) * reach, z = v + (cz - v) * reach
+          const p = j / count, q = (j + 0.84) / count
+          const y = start + style.snow
+          b.tri([a[0] + du * p, y + (end - start) * p, a[1] + dv * p],
+            [a[0] + du * q, y + (end - start) * q, a[1] + dv * q],
+            [x, plane.x * x + plane.z * z + plane.offset + style.snow - 0.09, z], style.snow ? SNOW : style.roof)
+        }
+      }
+    }
+    a = c
+  }
+  // Parallel cuts through this convex opening give exact rafter end points.
+  const count = Math.min(12, Math.ceil((high - low) / 1.07))
+  for (let i = 0; i < count; i++) {
+    const u = low + (high - low) * (i + 0.5) / count
+    let first: Point | undefined
+    a = opening[opening.length - 1]
+    let da = planeHeight(along, a) - u
+    for (const c of opening) {
+      const dc = planeHeight(along, c) - u
+      if ((da > 0) !== (dc > 0)) {
+        const p = interpolate(a, c, da / (da - dc))
+        if (first) {
+          const span = Math.hypot(first[0] - p[0], first[1] - p[1])
+          if (span > longest && span > 1.6) {
+            longest = span
+            root = interpolate(first, p, 0.47)
+          }
+          const foot = planeHeight(plane, first) < planeHeight(plane, p) ? first : p
+          const peak = foot === p ? first : p
+          const snapped = (i + (style.scar > 0 ? 1 : 0)) % 3 !== 0
+          const tip = snapped ? interpolate(foot, peak, i % 2 ? 0.39 : 0.67) : peak
+          const y = Math.max(base - 0.08, planeHeight(plane, tip) - (snapped ? 0.35 : 0.09))
+          b.beam([foot[0], planeHeight(plane, foot) - 0.09, foot[1]], [tip[0], y, tip[1]], 0.16, 0.19, 0x805638)
+          break
+        }
+        first = p
+      }
+      a = c
+      da = dc
+    }
+  }
+  return root
 }
 
 // Each convex face intersects a horizontal tile course in one interval.
@@ -163,14 +298,34 @@ function eaves(wall: Wall, from: Point, to: Point, planes: Plane[], style: Desig
     b.level = 0
     if (yc > base + 1e-5) b.tri([a[0], base, a[1]], [c[0], base, c[1]], edgeB, style.wall)
     if (ya > base + 1e-5) b.tri([a[0], base, a[1]], edgeB, edgeA, style.wall)
-    b.quad(edgeA, edgeB, outerB, outerA, style.roof)
-    const fasciaA: Vec = [left[0], ya - lip - 0.145, left[1]]
-    const fasciaB: Vec = [right[0], yc - lip - 0.145, right[1]]
-    b.quad(outerA, outerB, fasciaB, fasciaA, style.wood)
+    if (style.snow) {
+      // The top blanket meets a thinner curled lip. Evaluate field depth at the
+      // mitred corners so the two adjoining sides always agree, even on hips.
+      const driftA = style.snow * (0.77 + 0.24 * Math.sin(left[0] + left[1] * 0.53))
+      const driftB = style.snow * (0.77 + 0.24 * Math.sin(right[0] + right[1] * 0.53))
+      const rimA: Vec = [left[0], ya - lip + driftA, left[1]]
+      const rimB: Vec = [right[0], yc - lip + driftB, right[1]]
+      b.quad([a[0], ya + style.snow, a[1]], [c[0], yc + style.snow, c[1]], rimB, rimA, SNOW)
+      b.quad(rimA, rimB, outerB, outerA, 0xdbe7f2)
+    } else b.quad(edgeA, edgeB, outerB, outerA, style.roof)
+    const model = b.style === 'Diorama'
+    const thickness = model ? 0.32 : 0.145
+    const fascia = model || b.style === 'Nordic' ? style.trim : style.wood
+    const fasciaA: Vec = [left[0], ya - lip - thickness, left[1]]
+    const fasciaB: Vec = [right[0], yc - lip - thickness, right[1]]
+    b.quad(outerA, outerB, fasciaB, fasciaA, fascia)
     b.level = 1
-    b.quad(fasciaA, fasciaB, [c[0], yc - 0.145, c[1]], [a[0], ya - 0.145, a[1]], style.wood)
+    b.quad(fasciaA, fasciaB, [c[0], yc - thickness, c[1]], [a[0], ya - thickness, a[1]], fascia)
     if (Math.abs(ya - yc) < 0.2 && wall.width > 2.4) {
-      b.beam(outerA, outerB, 0.104, 0.108, IRON)
+      if (!model) b.beam(outerA, outerB, 0.104, 0.108, IRON)
+      if (style.snow && Math.abs(ya - yc) < 0.06) {
+        const run = Math.hypot(right[0] - left[0], right[1] - left[1])
+        for (let d = 0.83; d < run; d += 2.37) {
+          const t = d / run
+          b.blob(left[0] + (right[0] - left[0]) * t, ya + (yc - ya) * t - lip + style.snow * 0.41,
+            left[1] + (right[1] - left[1]) * t, 0.54, style.snow * 0.66, 0.14, SNOW, wall.yaw)
+        }
+      }
       b.level = 2
       const foot = wall.at(0.23, base - style.height + 0.14, 0.135)
       const bend = wall.at(0.23, ya - 0.49, 0.135)
@@ -188,6 +343,17 @@ function gable(wall: Wall, planes: Plane[], style: Design, base: number, random:
   const { b } = wall
   b.level = 1
   wall.panel(x, base, 0.036, wall.width, 0.16, style.gableBeams ? style.wood : style.trim)
+  if (b.style === 'Nordic') {
+    const peak = roofHeight(planes, wall.point(x, 0))
+    b.level = 0
+    for (const sign of [-1, 1]) {
+      const end = x + sign * (x - 0.13)
+      b.beam(wall.at(end, roofHeight(planes, wall.point(end, 0)) - 0.18, 0.39),
+        wall.at(x - sign * 0.37, peak + 0.14, 0.39), 0.14, 0.17, style.trim)
+    }
+    b.level = 1
+    wall.box(x, peak - 0.31, 0.39, 0.13, 1.37, 0.12, style.trim)
+  }
   if (style.gableBeams) {
     for (const side of [-1, 1]) {
       const u = x + side * 0.84
@@ -220,22 +386,40 @@ function dormer(wall: Wall, planes: Plane[], ring: Ring, x: number, style: Desig
   for (const sign of [-1, 1]) {
     const u = x + sign * 0.89, edge = x + sign * 1.06
     b.quad(wall.at(u, foot, front), wall.at(u, foot, back), wall.at(u, top, back), wall.at(u, top, front), style.wood)
-    b.quad(wall.at(x, peak, front + 0.18), wall.at(edge, top - 0.11, front + 0.18),
-      wall.at(edge, top - 0.11, back), wall.at(x, peak, back), style.roof)
-    b.beam(wall.at(x, peak, front + 0.18), wall.at(edge, top - 0.11, front + 0.18), 0.089, 0.11, style.trim)
+    const crest = wall.at(x, peak, front + 0.18), lip = wall.at(edge, top - 0.11, front + 0.18)
+    const rear = wall.at(edge, top - 0.11, back)
+    b.quad(crest, lip, rear, wall.at(x, peak, back), style.roof)
+    b.beam(crest, lip, 0.089, 0.11, style.trim)
+    if (style.snow) {
+      const cap = style.snow * 0.82
+      const a = wall.at(x, peak + cap, front + 0.18), c = wall.at(edge, top - 0.11 + cap, front + 0.18)
+      const d = wall.at(edge, top - 0.11 + cap, back)
+      b.quad(a, c, d, wall.at(x, peak + cap, back), SNOW)
+      b.quad(crest, lip, c, a, 0xdbe7f2)
+      b.quad(lip, rear, d, c, 0xdbe7f2)
+    }
   }
   glazing(face, style, 0.89, foot + 0.82, 0.99, 1.03, false, random)
 }
 
-function chimney(b: Batch, ring: Ring, planes: Plane[], span: Span, along: number, across: number) {
+function chimney(b: Batch, ring: Ring, planes: Plane[], span: Span, along: number, across: number, style: Design) {
   const { dx, dz, centre } = span
   const x = centre[0] + dx * along - dz * across, z = centre[1] + dz * along + dx * across
   if (!inside(x, z, ring) || !inside(x + 0.47, z + 0.47, ring) || !inside(x - 0.47, z - 0.47, ring)) return
   const y = roofHeight(planes, [x, z]) + 1.24
   const yaw = -Math.atan2(dz, dx)
   b.level = 0
+  const flue = b.style === 'Nordic' || (style.era === 'Contemporary' && b.style === 'European')
+  if (flue) {
+    b.box(x, y - 0.9, z, 0.43, 2.22, 0.43, IRON, yaw)
+    b.box(x, y + 0.24, z, 0.58, 0.094, 0.58, 0x596061, yaw)
+    b.chimneys.push([x, y + 0.29, z])
+    return
+  }
   b.box(x, y - 0.99, z, 0.79, 2, 0.53, 0x944c37, yaw)
   b.box(x, y, z, 0.97, 0.18, 0.7, 0x664238, yaw)
+  if (style.snow) b.box(x, y + 0.13, z, 1.01, 0.099, 0.73, SNOW, yaw)
+  b.chimneys.push([x, y + 0.41, z])
   b.level = 1
   b.box(x, y - 0.21, z, 0.88, 0.11, 0.61, 0xbd7451, yaw)
   for (const offset of [-0.19, 0.19]) {
@@ -247,8 +431,9 @@ export function roof(walls: Wall[], ring: Ring, span: Span, style: Design, base:
   front: Wall, random: () => number) {
   const b = front.b
   const planes = roofPlanes(span, base, style)
-  roofSurface(b, ring, planes, style, base)
-  const overhang = style.pitch ? 0.32 : 0.13
+  roofSurface(b, ring, planes, style, base, span)
+  let overhang = style.pitch ? 0.32 : 0.13
+  if (b.style === 'Diorama' || b.style === 'Nordic') overhang = 0.53
   const corners = walls.map((wall, i) => mitre(walls[(i + walls.length - 1) % walls.length], wall, overhang))
   let dormerWall: Wall | undefined
   for (let i = 0; i < walls.length; i++) {
@@ -262,12 +447,12 @@ export function roof(walls: Wall[], ring: Ring, span: Span, style: Design, base:
     const count = Math.min(3, Math.max(1, Math.floor(dormerWall.width / 6)))
     for (let i = 1; i <= count; i++) dormer(dormerWall, planes, ring, dormerWall.width * i / (count + 1), style, random)
   }
-  if (style.house || style.block) {
+  if (!b.derelict && (style.house || style.block)) {
     const count = style.block ? Math.ceil(span.length / 11) : 1
     const offset = (random() - 0.5) * 0.58
     for (let i = 0; i < count; i++) {
       const along = ((i + 0.5 + offset) / count - 0.5) * span.length
-      chimney(b, ring, planes, span, along, (random() - 0.5) * 1.07)
+      chimney(b, ring, planes, span, along, (random() - 0.5) * 1.07, style)
     }
   }
 }
