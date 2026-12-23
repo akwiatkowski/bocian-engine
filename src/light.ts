@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { mix, mx_noise_float, positionLocal, texture, time as elapsed, uniform, varying, vec3 } from 'three/tsl'
+import { equatorialFrame, skyDome, sunlightThroughAir } from './sky'
 import type { Vec } from './batch'
 import { powerOut } from './infrastructure'
 import { astronomy } from './simulation/astronomy'
@@ -23,61 +23,10 @@ export interface Sunlight {
   night:number // fraction of artificial light, including dusk
 }
 
-// Rotate the same star field around the celestial pole, not the zenith.
-function equatorialFrame(frame:T.Matrix3, latitude:number, sidereal:number) {
-  const sinLat = Math.sin(latitude), cosLat = Math.cos(latitude)
-  const sinTime = Math.sin(sidereal), cosTime = Math.cos(sidereal)
-  frame.set(-sinTime,cosTime*cosLat,cosTime*sinLat,
-             cosTime,sinTime*cosLat,sinTime*sinLat,
-             0,sinLat,-cosLat)
-}
-
 export function lighting(scene: T.Scene, lamps: Vec[]) {
-  const low = uniform(new T.Color()), high = uniform(new T.Color()), clouds = uniform(new T.Color())
-  const wind = uniform(new T.Vector2())
-  const cloudMap = new T.DataTexture()
-  cloudMap.format = T.RedFormat
-  cloudMap.magFilter = cloudMap.minFilter = T.LinearFilter
-  const uvScale = uniform(new T.Vector2()), origin = uniform(new T.Vector2())
+  const {dome,low,high,clouds,origin,drift,disk,moon,glow,sunlight,starFrame,stars,updateWeather} = skyDome()
   let cloudMinute = -1
-  const disk = uniform(new T.Vector3()), glow = uniform(new T.Color())
-  const moon = uniform(new T.Vector3()), starFrame = uniform(new T.Matrix3()), stars = uniform(0)
   const skyLight:Sunlight = {direction:new T.Vector3(),dusk:0,dark:0,night:0}
-  // Project the sky onto a drifting cloud deck. Sample the two noise octaves
-  // at dome vertices, not at every screen pixel or reflection texel.
-  const radius = 1300 // m, inside the perspective far plane and beyond the local terrain
-  const altitude = positionLocal.y.max(0)
-  const deck = positionLocal.xz.div(altitude.add(220)).mul(2).sub(wind.mul(elapsed).mul(0.008))
-  const noise = varying(mx_noise_float(deck).add(mx_noise_float(deck.mul(2.7)).mul(0.42)))
-  const gradient = varying(altitude.div(radius).sqrt())
-  const sky = mix(low,high,gradient)
-  // Project the sky ray onto the rain deck, not the observer's own cell.
-  // Limit the footprint near the horizon to the surrounding kilometre.
-  const projected = positionLocal.xz.mul(125).div(altitude.max(radius*0.125))
-  const cover = texture(cloudMap,projected.add(origin).mul(uvScale).add(0.5)).r
-  const cloud = noise.add(cover.mul(2).sub(1)).smoothstep(-0.2,0.2).mul(gradient.smoothstep(0,0.52))
-  // Slightly oversized solar disc and a soft aureole for the miniature landscape.
-  const ray = positionLocal.normalize()
-  const alignment = ray.dot(disk)
-  const halo = alignment.smoothstep(0.94,1).pow(4).mul(0.32).add(alignment.smoothstep(0.9998,0.9999).mul(3))
-  // Shade the visible hemisphere from the actual sun vector. The bright limb
-  // then points toward the sun even as the crescent tilts near the horizon.
-  const offset = ray.sub(moon).div(0.018)
-  const radiusSquared = offset.dot(offset)
-  const lunarDisc = radiusSquared.smoothstep(0.86,1.08).oneMinus()
-  const normal = offset.sub(moon.mul(radiusSquared.oneMinus().max(0).sqrt()))
-  const incidence = normal.dot(disk)
-  const moonlight = incidence.smoothstep(-0.06,0.06).mul(incidence.max(0).mul(0.5).add(0.6))
-  const lunar = vec3(1.3,1.47,1.75).mul(lunarDisc).mul(moonlight)
-  // Sparse points in equatorial coordinates, beneath the same clouds as the discs.
-  const tile = varying(starFrame.mul(positionLocal)).normalize().mul(110)
-  const magnitude = tile.floor().dot(vec3(127.1,311.7,74.7)).sin().mul(43758.545).fract()
-  const point = tile.fract().sub(0.5).length().smoothstep(0.02,0.14).oneMinus()
-  const starlight = point.mul(magnitude.smoothstep(0.91,1)).mul(stars).mul(gradient).mul(lunarDisc.oneMinus())
-  const celestial = glow.mul(halo).add(lunar).add(starlight).mul(ray.y.smoothstep(-0.002,0.002))
-  const material = new T.MeshBasicNodeMaterial({side:T.BackSide,fog:false,depthWrite:false})
-  material.colorNode = mix(sky.add(celestial),clouds.mul(noise.mul(0.26).add(0.96)),cloud)
-  const dome = new T.Mesh(new T.SphereGeometry(radius,112,64),material)
   const fog = new T.FogExp2(0xe1ecdf,0.0028)
   scene.fog = fog
   const sun = new T.DirectionalLight()
@@ -109,12 +58,7 @@ export function lighting(scene: T.Scene, lamps: Vec[]) {
     const weatherChanged = revision!==state.revision || minute!==cloudMinute
     if (weatherChanged) {
       cloudMinute = minute
-      if (!cloudMap.image.data) {
-        cloudMap.image = {data:new Uint8Array(env.cloud.length),width:env.cols,height:env.rows}
-        uvScale.value.set(1/(env.cols*env.spacing),1/(env.rows*env.spacing))
-      }
-      for (let k=0;k<env.cloud.length;k++) cloudMap.image.data[k]=255*env.cloud[k]
-      cloudMap.needsUpdate = true
+      updateWeather(env)
     }
     if (mode!==previous || revision!==state.revision || site!==previousCell || previousHour!==hours) {
       previous = mode
@@ -125,11 +69,11 @@ export function lighting(scene: T.Scene, lamps: Vec[]) {
       const winter = 1-T.MathUtils.smoothstep(state.daylight,8,16)
       const snow = T.MathUtils.smoothstep(state.memory.snow,0,0.13)
       let strength:number
-      if (mode===AUTO_LIGHT) {
-        const ephemeris = astronomy(hours,state.location)
+      const ephemeris = mode===AUTO_LIGHT || mode===2 ? astronomy(hours,state.location) : null
+      if (ephemeris) equatorialFrame(starFrame.value,T.MathUtils.degToRad(state.location.latitude),ephemeris.sidereal)
+      if (mode===AUTO_LIGHT && ephemeris) {
         disk.value.copy(ephemeris.sun)
         moon.value.copy(ephemeris.moon)
-        equatorialFrame(starFrame.value,T.MathUtils.degToRad(state.location.latitude),ephemeris.sidereal)
         const height = disk.value.y
         // Civil twilight loses most of the light. The remaining blue hour can
         // last all night in summer when the sun never reaches -18 degrees.
@@ -157,14 +101,16 @@ export function lighting(scene: T.Scene, lamps: Vec[]) {
           moon.value.copy(direction)
           disk.value.negate()
         }
-        starFrame.value.identity()
         stars.value = skyLight.dark*1.6
         strength = grades[mode].strength
       }
       const {dusk,dark} = skyLight
       skyLight.night = dark+0.43*dusk // existing lamp brightness at dusk
       const a = grades[dark>0 ? 2 : 0], b = grades[1]
-      wind.value.set(env.windX[site],env.windZ[site])
+      // Match the simulated front's 1100 m / 5 h advance. A bounded wind
+      // displacement keeps a seek deterministic even many years into a run.
+      const gust = 4*Math.sin(hours*1.7)
+      drift.value.set((hours*220)%1050+gust*env.windX[site],gust*env.windZ[site])
       ambient.color.setHex(0xe4efff).lerp(tint.setHex(0x9ab8e9),dark)
       weatherTint.setHex(0xdce9ff).lerp(tint.setHex(0x8192bc),dark)
       ambient.groundColor.setHex(a.bounce).lerp(tint.setHex(b.bounce),dusk).lerp(weatherTint,snow*0.8)
@@ -173,6 +119,7 @@ export function lighting(scene: T.Scene, lamps: Vec[]) {
       sun.color.lerp(weatherTint.setHex(0xffdbac).lerp(tint.setHex(0xb9cafa),dark),winter*0.4)
       sun.intensity = strength*(1-0.88*cloud*cloud)*(1-0.24*winter)
       glow.value.copy(sun.color).multiplyScalar((1-dark)*(1-cloud*cloud))
+      sunlightThroughAir(sunlight.value,disk.value.y).multiplyScalar((1-dark)*(1-cloud*cloud))
       high.value.setHex(a.sky).lerp(tint.setHex(b.sky),dusk)
       high.value.lerp(weatherTint.setHex(0x99b2ce).lerp(tint.setHex(0x192344),dark),winter*0.33)
       low.value.setHex(a.air).lerp(tint.setHex(b.air),dusk)
