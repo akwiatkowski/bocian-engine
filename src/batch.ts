@@ -1,10 +1,11 @@
 import { Euler, Matrix4, Vector3 } from 'three'
+import type { Season, Style } from './options'
 
 export type Vec = [number, number, number]
 // One small block per culling unit. Far scenery doesn't need individual draw calls per tree.
 export const TILE = 48
 export type Level = 0 | 1 | 2 | 3 | 4
-export type Shape = 'box' | 'blob' | 'cone' | 'window' | 'pool' | 'face' | 'water'
+export type Shape = 'box' | 'blob' | 'cone' | 'window' | 'pool' | 'face' | 'water' | 'pavement'
 export interface Tile {
   x: number
   z: number
@@ -43,6 +44,10 @@ const up = new Vector3(0, 1, 0)
 const along = new Vector3(), across = new Vector3(), normal = new Vector3()
 
 export class Batch {
+  readonly derelict: boolean
+  constructor(readonly season: Season, readonly style: Style) {
+    this.derelict = style === 'Abandoned' || style === 'Rewilded'
+  }
   level: Level = 0
   private buckets = new Map<number, Bucket>()
   private trunks = new Buffer()
@@ -107,7 +112,7 @@ export class Batch {
     this.instance('pool', x, y + 0.11, z, radius, 1, radius, 0xffb358)
   }
 
-  private triangle(shape: 'face' | 'water', a: Vec, b: Vec, c: Vec, color: number) {
+  private triangle(shape: 'face' | 'water' | 'pavement', a: Vec, b: Vec, c: Vec, color: number) {
     const buf = this.part((a[0]+b[0]+c[0])/3, (a[2]+b[2]+c[2])/3, shape)
     const n = buf.reserve(10)
     buf.data.set(a, n); buf.data.set(b, n+3); buf.data.set(c, n+6)
@@ -120,6 +125,11 @@ export class Batch {
     this.tri(a, c, d, color)
   }
   water(a: Vec, b: Vec, c: Vec, color: number) { this.triangle('water', a, b, c, color) }
+
+  pavement(a: Vec, b: Vec, c: Vec, d: Vec, color: number) {
+    this.triangle('pavement',a,b,c,color)
+    this.triangle('pavement',a,c,d,color)
+  }
 
   trunk(x: number, z: number, radius: number) {
     const n = this.trunks.reserve(3)

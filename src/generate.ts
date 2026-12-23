@@ -1,4 +1,5 @@
 import { Batch, type Ground, type Tile, type Vec } from './batch'
+import type { Season, Style } from './options'
 import { buildBuildings } from './buildings'
 import { buildNature } from './nature'
 import { buildSettlement, center, nearestRoad } from './settlement'
@@ -101,8 +102,8 @@ function viewpoints(world: World, land: Land) {
   return views
 }
 
-export function generate(world: World) {
-  const b = new Batch()
+export function generate(world: World, season: Season, style: Style) {
+  const b = new Batch(season,style)
   const land = buildTerrain(world,b)
   b.level = 0
   buildBuildings(world,land,b)

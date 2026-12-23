@@ -28,7 +28,8 @@ export function buildTransport(world: World, b: Batch, grid: Grid, grade: Height
       const middleA = a.point(0, top + 0.025), middleC = c.point(0, top + 0.025)
       for (const side of [-1, 1]) {
         const edgeA = a.point(half * side, top), edgeC = c.point(half * side, top)
-        b.quad(middleA, middleC, edgeC, edgeA, color)
+        if (paved) b.pavement(middleA, middleC, edgeC, edgeA, color)
+        else b.quad(middleA, middleC, edgeC, edgeA, color)
         const outside = side * (half + (paved ? 0.27 : 0.42))
         if (!bridge) b.quad(edgeA, edgeC, c.point(outside, -0.035), a.point(outside, -0.035), PAVING.verge)
         if (major) {

@@ -4,6 +4,8 @@ import type { District } from './generate'
 import { Navigation, type Mode } from './navigation'
 import { scenery } from './scenery'
 import { lighting } from './light'
+import { atmosphere, lens } from './air'
+import { options } from './options'
 
 const canvas = document.querySelector('canvas')!
 const main = document.querySelector('main')!
@@ -16,6 +18,9 @@ renderer.shadowMap.type = T.PCFShadowMap
 const places = document.querySelector<HTMLElement>('#places')!
 const modes = document.querySelectorAll<HTMLButtonElement>('#modes button')
 const lights = document.querySelectorAll<HTMLButtonElement>('#light button')
+const weather = document.querySelector<HTMLButtonElement>('#wet')!
+const settings = options(new URLSearchParams(location.search))
+weather.setAttribute('aria-pressed',String(settings.wet))
 
 let nav: Navigation
 let time = 0
@@ -41,7 +46,7 @@ function load(source: string) {
     else resolve(data)
   }
   worker.onerror = event => { worker.terminate(); reject(new Error(event.message)) }
-  worker.postMessage(source)
+  worker.postMessage({url:source, search:location.search})
   return promise
 }
 
@@ -49,6 +54,13 @@ function show(district: District) {
   const scene = new T.Scene()
   const detail = scenery(scene,district)
   const light = lighting(scene,district.lights)
+  const air = atmosphere(scene,district)
+  const lenses = new Map<T.Camera,T.PostProcessing>()
+  weather.onclick = () => {
+    settings.wet = !settings.wet
+    weather.setAttribute('aria-pressed',String(settings.wet))
+    dirty = true
+  }
   nav = new Navigation(canvas,district)
   document.querySelector('h1')!.textContent = district.name
   document.title = `Bocian · ${district.name}`
@@ -72,6 +84,7 @@ function show(district: District) {
   window.addEventListener('keydown', e => {
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || help.open) return
     switch (e.code) {
+      case 'KeyR': weather.click(); break
       case 'KeyO': modes[0].click(); break
       case 'KeyI': modes[1].click(); break
       case 'KeyF': modes[nav.mode==='walk' ? 0 : 2].click(); break
@@ -99,13 +112,20 @@ function show(district: District) {
         const plan = nav.mode === 'plan'
         const fog = scene.fog as T.FogExp2
         fog.density = plan ? 0.00032 : (time===2 ? 0.0045 : 0.0028)*Math.min(1,150/Math.max(1,range))
-        detail(plan ? anchor : camera.position,plan ? range*0.55 : camera.position.y-anchor.y,night)
+        if (settings.wet) fog.density *= 1.5
+        air(camera.position,anchor,time,settings.wet)
+        detail(plan ? anchor : camera.position,plan ? range*0.55 : camera.position.y-anchor.y,night,settings.wet)
         oldPosition.copy(camera.position)
         oldRotation.copy(camera.quaternion)
         oldRange = range
         dirty = false
       }
-      renderer.render(scene,camera)
+      let post = lenses.get(camera)
+      if (!post) {
+        post = lens(renderer,scene,camera)
+        lenses.set(camera,post)
+      }
+      post.render()
       if (first) {
         first = false
         // WebGPU initialises shadow resources during the first pass.

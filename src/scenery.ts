@@ -84,12 +84,14 @@ export function scenery(scene: T.Scene, district: District) {
   const matte = new T.MeshLambertMaterial()
   const surface = new T.MeshLambertMaterial({side:T.DoubleSide, vertexColors:true})
   const lake = new T.MeshPhongMaterial({side:T.DoubleSide, vertexColors:true,shininess:54,specular:0x82b7c8})
-  const materials = { box:matte, cone:matte, blob:matte, face:surface, water:lake, window:pane, pool:spill }
+  const pavement = new T.MeshPhongMaterial({side:T.DoubleSide,vertexColors:true,shininess:27})
+  const materials = { box:matte, cone:matte, blob:matte, face:surface, water:lake, pavement, window:pane, pool:spill }
   const tiles = district.tiles.map(({x,z,level,parts}: Tile) => {
     const group = new T.Group()
     for (const shape of Object.keys(parts) as Shape[]) {
       const data = parts[shape]!, material = materials[shape]
-      const mesh = shape === 'water' || shape === 'face' ? faces(data,material) : instances(data,primitives[shape],material)
+      const mesh = shape === 'water' || shape === 'face' || shape === 'pavement'
+        ? faces(data,material) : instances(data,primitives[shape],material)
       mesh.castShadow = shape !== 'water' && shape !== 'pool' && shape !== 'window'
       mesh.receiveShadow = shape !== 'pool'
       group.add(mesh)
@@ -103,7 +105,10 @@ export function scenery(scene: T.Scene, district: District) {
   // when the eye crosses a tile border. Layers are authored as additions, not duplicates.
   const margin = TILE / Math.SQRT2
   const near = 55 + margin, middle = 145 + margin
-  return (eye: T.Vector3, altitude: number, night: number) => {
+  return (eye: T.Vector3, altitude: number, night: number, wet:boolean) => {
+    // Smooth wet asphalt catches the sun and the specular streak under each lamp.
+    pavement.color.setHex(wet ? 0x919ba4 : 0xffffff)
+    pavement.specular.setHex(wet ? 0xacbdcf : 0x101010)
     pane.emissiveIntensity = night*2.7
     spill.visible = night > 0
     spill.opacity = night*0.52
