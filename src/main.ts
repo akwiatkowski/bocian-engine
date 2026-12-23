@@ -4,6 +4,7 @@ import type { District } from './generate'
 import { geography } from './geography'
 import type { Navigation, Mode } from './navigation'
 import { Frame } from './frame'
+import { GpuSamples, gpuTimings } from './gpuTimings'
 import { landscape } from './landscape'
 import { AUTO_LIGHT } from './light'
 import { soundscape } from './sound'
@@ -95,6 +96,9 @@ async function show(district:District,survey:Blob) {
   const engine = await LiveClock.start(geography(district),initialClock())
   const world = landscape(canvas,district,engine.state,quality)
   const {scene} = world
+  const gpu=gpuTimings(renderer)
+  let liveGpu=new GpuSamples()
+  window.addEventListener('pagehide',event=>{ if (!event.persisted) gpu.dispose() })
   nav = world.nav
   Object.assign(lab.terrainCosts,world.costs)
   weather.onclick = () => engine.setScenario(engine.state.scenario==='rain' ? 'natural' : 'rain')
@@ -225,16 +229,21 @@ async function show(district:District,survey:Blob) {
       if (torch.hidden!==hideTorch) torch.hidden=hideTorch
       if (frame.changed) weather.setAttribute('aria-pressed',String(state.scenario==='rain'))
       if (!shot && !below) controls(camera)
-      if (below) {
-        sound(camera,state,night,frame.hours,[])
-        renderer.render(nav.underground.scene,camera)
-      } else {
-        const voices=world.updateSurface(frame,camera,lightingMode,layers)
-        if (!shot) {
-          notes.observe(voices,state)
-          sound(camera,state,night,frame.hours,voices)
+      const voices=below ? [] : world.updateSurface(frame,camera,lightingMode,layers)
+      if (!shot) {
+        if (!below) notes.observe(voices,state)
+        sound(camera,state,night,frame.hours,voices)
+      }
+      const samples=shot ? layers?.gpu : stats.hidden ? undefined : liveGpu
+      const measuring=samples && gpu.begin(camera)
+      try {
+        if (below) renderer.render(nav.underground.scene,camera)
+        else photo.render(camera,quality.effects,frame.preview)
+      } finally {
+        if (measuring) {
+          gpu.end()
+          samples.record(gpu.read())
         }
-        photo.render(camera,quality.effects,frame.preview)
       }
       layers?.mark('submit')
       shot?.afterRender()
@@ -250,6 +259,11 @@ async function show(district:District,survey:Blob) {
         if (now-since >= 1000) {
           const info = renderer.info.render
           stats.textContent = `${Math.round(count*1000/(now-since))} fps · ${info.drawCalls} draws · ${Math.round(info.triangles/1000)}k tris · ${'isWebGPUBackend' in renderer.backend ? 'WebGPU' : 'WebGL'}`
+          const ms=liveGpu.average()
+          stats.textContent+=ms
+            ? `\nGPU ms · Scene ${ms.scene.toFixed(2)} · Shadows ${ms.shadows.toFixed(2)} · Reflections ${ms.reflections.toFixed(2)} · Post ${ms.postprocess.toFixed(2)}`
+            : gpu.available ? '\nGPU · Sampling…' : '\nGPU timestamps unavailable'
+          liveGpu=new GpuSamples()
           count = 0; since = now
         }
       } else since = now

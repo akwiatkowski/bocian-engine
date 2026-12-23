@@ -48,6 +48,8 @@ svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width:
 footer { position: absolute; left: 16px; bottom: 8px; font-size: 10px; text-shadow: 0 1px 3px #000; }
 a { color: inherit; }
 output { position: absolute; bottom: 8px; right: 30px; padding: 3px 8px; font: 12px monospace; border-radius: 8px; }
+#stats { white-space: pre-line; max-width: calc(100vw - 90px); bottom: 96px; right: 90px; line-height: 1.5; }
+@media (max-width: 1000px) { #stats { bottom: 128px; right: auto; left: 12px; } }
 dialog { width: min(390px,94vw); border-radius: 24px; padding: 28px; }
 dialog::backdrop { background: #08140d55; }
 #graphics { width: min(405px, 96vw); margin: auto 24px auto auto; padding: 24px; color-scheme: dark; }
