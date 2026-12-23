@@ -7,9 +7,12 @@ import type { Kind } from './models'
 // Model B: illustrative lowland Polish passage windows, zero-based days.
 // A family keeps its offset across seeks and years. +Z points south.
 export type Passage='north'|'south'|'settled'|'away'
+export function familyDay(day:number,phase:number) {
+  return day+phase*2-6
+}
 export function passage(kind:Kind,day:number,phase:number):Passage {
   if (kind!=='stork' && kind!=='crane') return 'settled'
-  const date=day+phase*2-6
+  const date=familyDay(day,phase)
   if (date<(kind==='stork' ? 71 : 43)) return 'away'
   if (date<(kind==='stork' ? 95 : 76)) return 'north'
   if (date<(kind==='stork' ? 225 : 266)) return 'settled'

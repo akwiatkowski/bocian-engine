@@ -4,6 +4,7 @@ export type Kind = 'roe' | 'boar' | 'fox' | 'crane' | 'stork' | 'duck'
 export interface Pose {
   kind:Kind; x:number; z:number; heading:number; scale:number; male:boolean
   phase:number; stride:number; speed:number; feed:number; watch:number; spread:number
+  young?:boolean; crouch?:number
 }
 
 const DARK=0x241d21, IVORY=0xffefcd, WHITE=0xfaf8eb, INK=0x212631, SIDES=[-1,1]
@@ -130,9 +131,10 @@ export function models(scene:T.Scene) {
   function bird(a:Pose,t:number,close:boolean) {
     const duck=a.kind==='duck', crane=a.kind==='crane'
     const feather=duck ? (a.male ? 0xcac5af : 0xa7784b) : crane ? 0x969da2 : WHITE
-    const bill=duck ? 0xf0af26 : crane ? 0xb99052 : 0xf34520
+    const bill=duck ? 0xf0af26 : crane ? 0xb99052 : a.young ? 0x563e39 : 0xf34520
     const flight=a.spread, wave=Math.sin(t*(duck ? 29 : 14))
-    const y=(duck ? 0.085 : 0.695)+0.012*Math.sin(t*3.2)+flight*(0.1+wave*0.047)
+    const legs=1-(a.crouch ?? 0)*0.68
+    const y=(duck ? 0.085 : 0.695*legs)+0.012*Math.sin(t*3.2)+flight*(0.1+wave*0.047)
     pivot(0,y,0)
     if (duck) {
       part(feather,0,0,0,0.158,0.158,0.36)
@@ -147,10 +149,10 @@ export function models(scene:T.Scene) {
       for (const s of SIDES) {
         const leg=crane ? INK : bill
         pivot(s*0.066,y,0,flight*1.49+(1-flight)*Math.sin(a.stride)*s*0.32*Math.min(1,a.speed*2))
-        part(leg,0,-0.337,0,0.024,0.405,0.025)
+        part(leg,0,-0.337*legs,0,0.024,0.405*legs,0.025)
         if (close) {
-          part(leg,0,-0.405,0,0.036,0.045,0.036)
-          part(leg,0,-0.678,0.033,0.029,0.021,0.093)
+          part(leg,0,-0.405*legs,0,0.036,0.045,0.036)
+          part(leg,0,-0.678*legs,0.033,0.029,0.021,0.093)
         }
       }
     }
@@ -174,7 +176,7 @@ export function models(scene:T.Scene) {
     for (const s of SIDES) {
       if (flight<0.7) {
         pivot(s*(duck ? 0.109 : 0.134),y+0.05,0,0,0,s*flight)
-        part(duck ? 0x685c50 : INK,0,0,-0.173,0.088,duck ? 0.09 : 0.151,duck ? 0.183 : 0.337)
+        part(duck ? 0x685c50 : a.young && a.scale<0.6 ? 0xcac5bd : INK,0,0,-0.173,0.088,duck ? 0.09 : 0.151,duck ? 0.183 : 0.337)
         part(feather,0,0.025,0.01,0.111,duck ? 0.108 : 0.174,duck ? 0.202 : 0.315)
         if (duck) part(0x274898,s*0.063,0.016,-0.162,0.035,0.048,0.087)
       }

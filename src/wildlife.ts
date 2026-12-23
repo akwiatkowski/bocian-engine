@@ -5,7 +5,8 @@ import type { WorldState } from './simulation/contracts'
 import { astronomy } from './simulation/astronomy'
 import { random } from './world'
 import { models, type Kind, type Pose } from './wildlife/models'
-import { habitatQuality, passage, type Passage } from './wildlife/ecology'
+import { familyDay, habitatQuality, passage, type Passage } from './wildlife/ecology'
+import { FLEDGE_DAYS, storkNests, tendNest, type Nest } from './wildlife/storks'
 
 const TAU = Math.PI*2
 // Centre, then eight compass bearings at 2, 4, 8, 16 and 32 m.
@@ -24,7 +25,8 @@ export interface Voice {
   spread:number
   feed:number
 }
-interface Animal extends Pose {
+export interface Animal extends Pose {
+  nest?:Nest
   id:number
   position:T.Vector3
   originX:number; originZ:number; bearing:number
@@ -34,7 +36,7 @@ interface Animal extends Pose {
   panic:number; rest:number; flight:number; launch:number; landing:number
 }
 
-interface Habitat {
+export interface Habitat {
   edge:number
   flags(x:number,z:number):number
   sightline(ax:number,az:number,x:number,z:number):boolean
@@ -193,6 +195,7 @@ export function wildlife(scene:T.Scene,district:District) {
   const land=habitat(district), draw=models(scene)
   const last=new T.Vector3()
   const animals=populate(district,land), quality=habitatQuality(district)
+  storkNests(scene,district,land,animals)
   const voices:Voice[]=[], nearby:Animal[]=[], ducks:Animal[]=[], foxes:Animal[]=[]
   let time=0, wasWalking=false, revision=-1, hours=-Infinity, twilight=0
 
@@ -204,6 +207,17 @@ export function wildlife(scene:T.Scene,district:District) {
     const returning=!a.active || a.season!==season
     a.season=season
     a.active=season!=='away'
+    const nest=a.nest
+    if (nest) {
+      // The migrating five already reserve three places for this year's brood.
+      if (!a.leader) nest.age=familyDay(state.day,a.phase)-134
+      if (a.young) {
+        a.active=season==='south' || (season==='settled' && nest.age>=0)
+        a.scale=season==='south' ? 0.94 : 0.31+0.63*clamp(nest.age/FLEDGE_DAYS)
+      }
+      if (season!=='settled') a.crouch=0
+      if (a.leader) return
+    }
     if (season!=='settled') return
     if (a.migrantOnly) { a.active=false; return }
     const follow=a.leader?.active
@@ -216,6 +230,18 @@ export function wildlife(scene:T.Scene,district:District) {
       const score=quality.at(state,a.kind,u,v,twilight).score-patch.radius*0.009
       if (score>best) { best=score; a.targetX=u; a.targetZ=v }
       if (follow || (a.kind==='duck' && !patch.radius)) break
+    }
+    if (nest) {
+      // A flooded feeding ground strands the family at its elevated nest.
+      nest.parent=0
+      nest.canFly=best>-Infinity && twilight<0
+      if (nest.canFly) {
+        const {feed,storm}=quality.at(state,a.kind,a.targetX,a.targetZ,twilight)
+        nest.canFly=storm<0.55
+        nest.food=feed
+        nest.forage.set(a.targetX,land.sample(district.surface,a.targetX,a.targetZ),a.targetZ)
+      }
+      return
     }
     a.active=best>-Infinity
     if (!a.active) return
@@ -340,7 +366,7 @@ export function wildlife(scene:T.Scene,district:District) {
       if (a.season!=='settled') {
         migrate(a)
         if (Math.max(Math.abs(a.x),Math.abs(a.z))>land.edge) continue
-      }
+      } else if (a.nest) tendNest(a,a.nest,time)
       if ((a.x-eye.x)**2+(a.z-eye.z)**2>(a.flight ? (range+64)**2 : range*range)) continue
       nearby.push(a)
       if (a.kind==='duck') ducks.push(a)
@@ -354,7 +380,7 @@ export function wildlife(scene:T.Scene,district:District) {
       let lift=0
       if (a.season!=='settled') {
         lift=34+Math.sin(time*0.42+a.phase)*0.35
-      } else {
+      } else if (!a.nest) {
         const dx=a.x-eye.x, dz=a.z-eye.z
         const radius=alarmRange[kind]+(sprinting ? 10 : 2.5*pace)
         const near=walking ? Math.hypot(dx,dz) : Infinity
@@ -400,7 +426,8 @@ export function wildlife(scene:T.Scene,district:District) {
         }
       }
       const circling=a.season==='settled' && a.flight>0
-      const y=land.sample(district.surface,circling ? a.homeX : a.x,circling ? a.homeZ : a.z)+lift
+      const y=a.nest && a.season==='settled' ? a.position.y :
+        land.sample(district.surface,circling ? a.homeX : a.x,circling ? a.homeZ : a.z)+lift
       a.position.set(a.x,y,a.z)
       const distance2=a.position.distanceToSquared(eye)
       if (distance2>range*range) continue
