@@ -152,7 +152,7 @@ export function buildSettlement(world: World, land: Land, b: Batch) {
     }
   }
   b.level = 0
-  return { lights, walls }
+  return { lights, walls, poles }
 }
 
 type Verge = { wall: Wall; length: number; rank: number }

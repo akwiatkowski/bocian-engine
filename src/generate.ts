@@ -9,6 +9,7 @@ import { horizons, type Horizons, type Obstacle } from './simulation/shade'
 import { fieldsFor } from './simulation/plants'
 import { buildBuildings } from './buildings'
 import { inferBuildingUse } from './buildingUse'
+import { buildStreets } from './streets'
 import { buildDiscoveries } from './discoveries'
 import type { Entrance } from './entrance'
 import { buildNature } from './nature'
@@ -141,7 +142,8 @@ export function generate(world: World, style: Style) {
   const land = buildTerrain(world,b)
   b.level = 0
   const {entrances,wallsXZ} = buildBuildings(world,land,b)
-  const {lights,walls} = buildSettlement(world,land,b)
+  const {lights,walls,poles} = buildSettlement(world,land,b)
+  buildStreets(world,land,b,entrances,{poles,walls})
   buildYards(world,land,b)
   buildBanks(world,land,b)
   const {homes,sites,walls:ruins} = buildDiscoveries(world,land,b)
